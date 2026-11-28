@@ -1,0 +1,447 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    },
+    {
+      "name": "DS_LOKI",
+      "label": "Loki",
+      "type": "datasource",
+      "pluginId": "loki",
+      "pluginName": "Loki"
+    },
+    {
+      "name": "DS_TEMPO",
+      "label": "Tempo",
+      "type": "datasource",
+      "pluginId": "tempo",
+      "pluginName": "Tempo"
+    }
+  ],
+  "title": "Fishing アプリ監視",
+  "uid": "fishing-app",
+  "tags": [
+    "fishing"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "",
+  "timezone": "browser",
+  "panels": [
+    {
+      "type": "row",
+      "title": "ルート（Tempo・TraceQL メトリクス）",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1
+    },
+    {
+      "type": "timeseries",
+      "title": "API ルートの応答時間（p50・p95）",
+      "description": "SERVER スパンの所要時間（TraceQL メトリクス）。値が2のべき乗に丸められるため目安として見る。画面（/dashboard 等）はストリーミングのため右のパネルで測る",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${DS_TEMPO}"
+      },
+      "id": 2,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns",
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "query": "{ resource.service.name = \"fishing-conditions-app\" && span:kind = server } | quantile_over_time(span:duration, .5, .95) by (span.http.target)",
+          "datasource": {
+            "type": "tempo",
+            "uid": "${DS_TEMPO}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "画面の応答時間（p50・p95）",
+      "description": "/dashboard 等の描画スパン（next.span_type = AppRender.getBodyResult）の所要時間。ストリーミングで SERVER スパンが先に終わるため、描画スパンで測る",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${DS_TEMPO}"
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns",
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "query": "{ resource.service.name = \"fishing-conditions-app\" && span.next.span_type = \"AppRender.getBodyResult\" } | quantile_over_time(span:duration, .5, .95) by (span:name)",
+          "datasource": {
+            "type": "tempo",
+            "uid": "${DS_TEMPO}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "ルート・状態コードごとの件数",
+      "description": "SERVER スパンのルート（http.target）と状態コード（http.status_code）ごとの件数。/healthz と /readyz はアプリ側の sampler で除外済み",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${DS_TEMPO}"
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "query": "{ resource.service.name = \"fishing-conditions-app\" && span:kind = server } | count_over_time() by (span.http.target, span.http.status_code)",
+          "datasource": {
+            "type": "tempo",
+            "uid": "${DS_TEMPO}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "5xx の割合",
+      "description": "SERVER スパンのうち状態コード 5xx（上流障害による 502・504 を含む）の割合。5xx が0件の時間帯は線が出ない。アラート（5分で5%超え）は Prometheus の span metrics で監視する",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${DS_TEMPO}"
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "query": "({ resource.service.name = \"fishing-conditions-app\" && span:kind = server && span.http.status_code >= 500 } | count_over_time()) / ({ resource.service.name = \"fishing-conditions-app\" && span:kind = server } | count_over_time())",
+          "datasource": {
+            "type": "tempo",
+            "uid": "${DS_TEMPO}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "上流 API（Prometheus）",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "id": 6
+    },
+    {
+      "type": "timeseries",
+      "title": "上流ごとの呼び出し数",
+      "description": "ApiClient.request の HTTP 1回ごと（リトライを含む）の呼び出し数",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (server_address) (increase(fishing_upstream_request_duration_seconds_count[$__rate_interval]))",
+          "legendFormat": "{{server_address}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "エラー種別ごとの数",
+      "description": "ApiClient.request で失敗した呼び出しの件数（TIMEOUT・SERVER_ERROR など）。エラーが起きていない時間帯はデータ無し",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{server_address}} / {{error_type}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "上流ごとの所要時間（p50・p95）",
+      "description": "上流への HTTP 1回あたりの所要時間（リトライの待ち時間は含まない）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "id": 9,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le, server_address) (rate(fishing_upstream_request_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{server_address}} (p50)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, server_address) (rate(fishing_upstream_request_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{server_address}} (p95)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "キャッシュ（Prometheus）",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "種類ごとのキャッシュヒット率（1時間窓）",
+      "description": "直近1時間の ヒット/(ヒット+ミス) を cache_prefix（weather・tide・location・score）ごとに表示。値の無い時間帯は線でつながない",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "id": 11,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum by (cache_prefix) (increase(fishing_cache_lookups_total{cache_result=\"hit\"}[1h]))) or (sum by (cache_prefix) (increase(fishing_cache_lookups_total[1h])) * 0)) / (sum by (cache_prefix) (increase(fishing_cache_lookups_total[1h])) > 0)",
+          "legendFormat": "{{cache_prefix}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "スポット（Loki）",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "id": 12
+    },
+    {
+      "type": "bargauge",
+      "title": "スポットごとの取得数（上位10）",
+      "description": "/dashboard の地点取得ログ（固定文言「ダッシュボード地点取得」、FishingConditionsApp #496）を Loki で集計した上位10地点",
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "id": 13,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, sum by (prefectureCode, portCode) (count_over_time({namespace=\"fishing\"} |= \"ダッシュボード地点取得\" | json [$__range])))",
+          "legendFormat": "{{prefectureCode}}-{{portCode}}",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          }
+        }
+      ]
+    }
+  ]
+}
