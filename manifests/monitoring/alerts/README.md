@@ -48,7 +48,7 @@ Grafana Cloud の **Alerting → Alert rules → New alert rule** から、`fish
   - Pending period（`for`）: `5m`
 - **ルール 2（上流 API のエラー率）**:
   - Query A（Prometheus・Instant）: `fishing-app-alerts.yaml` の `fishing-app-upstream-error-rate` の `A` の `expr`
-  - Query B（Prometheus・Instant）: `error_type` 内訳用（`sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m]))`）
+  - Query B（Prometheus・Instant）: 最多 `error_type` 表示用（`topk by (server_address) (1, sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])))`）
   - Threshold C: `A IS ABOVE 0.2`
   - Pending period（`for`）: `10m`
 

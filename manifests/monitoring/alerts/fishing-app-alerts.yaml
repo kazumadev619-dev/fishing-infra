@@ -106,7 +106,7 @@ groups:
                 uid: "${DS_PROMETHEUS}"
               editorMode: code
               expr: >-
-                sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m]))
+                topk by (server_address) (1, sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])))
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -145,7 +145,7 @@ groups:
           summary: "上流 API（{{ $labels.server_address }}）のエラー率が 20% を超えました"
           description: >-
             上流: {{ $labels.server_address }} / 直近10分間のエラー率: {{ humanizePercentage $values.A.Value }}（閾値: 20%）。
-            {{ if $values.B }}error_type 内訳: {{ index $values.B.Labels "error_type" }}（{{ printf "%.0f" $values.B.Value }}件）。{{ end }}
+            {{ if $values.B }}最多 error_type: {{ index $values.B.Labels "error_type" }}（{{ printf "%.0f" $values.B.Value }}件）。{{ end }}
             詳細はダッシュボード fishing-app の「エラー種別ごとの数」を確認してください。
         labels:
           service: fishing
