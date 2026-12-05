@@ -83,6 +83,21 @@ applicationObservability:
         enabled: true
       http:
         enabled: true
+  # 5xx の割合のアラートのため、スパンから Prometheus メトリクス（traces_span_metrics_*）を作る。
+  # skipInternal: true（既定）により internal スパンは除外され、SERVER と CLIENT が対象になる。
+  # k8s-monitoring 4.5.3 は histogram.enabled: false でもヒストグラムを止められず、histogram を書かないと
+  # 既定の16個のバケットになる。系列を抑えるためバケットを4つにする（#6、2026-11-29）。
+  connectors:
+    spanMetrics:
+      enabled: true
+      dimensions:
+        - name: http.status_code
+      histogram:
+        enabled: true
+        type: explicit
+        unit: s
+        explicit:
+          buckets: ["100ms", "500ms", "1s", "5s"]
 
 telemetryServices:
   kube-state-metrics:
