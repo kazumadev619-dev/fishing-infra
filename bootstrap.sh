@@ -37,5 +37,6 @@ kubectl -n fishing rollout status deploy/redis --timeout=180s
 
 echo "==> CI 用 ServiceAccount の実効権限"
 kubectl auth can-i --list --as=system:serviceaccount:fishing:ci-deployer -n fishing
+kubectl auth can-i --list --as=system:serviceaccount:fishing:fishing-api-deployer -n fishing
 
 echo "==> 完了"
