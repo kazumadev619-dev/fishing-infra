@@ -116,6 +116,7 @@ auth() { printf 'Authorization: Bearer %s\n' "$TOKEN"; }   # 引数に token を
 FOLDER_UID=$(auth | curl -fsS -H @- "$GRAFANA_URL/api/folders" | jq -r '.[] | select(.title=="fishing") | .uid')
 
 for g in app infra service; do
+  [ -n "$FOLDER_UID" ] || { echo "フォルダ fishing が見つからない（FOLDER_UID が空）。画面でフォルダを作ったか確かめる"; break; }
   sed -e "s/\${DS_PROMETHEUS}/$DS_PROMETHEUS/g" -e "s/\${DS_USAGE}/$DS_USAGE/g" "fishing-$g-alerts.yaml" |
     ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' |
     jq --arg f "$FOLDER_UID" '.groups[0] | .name as $n | {title: $n, folderUid: $f, interval: 60,
@@ -124,6 +125,7 @@ for g in app infra service; do
     --data-binary "@/tmp/fishing-$g.json" \
     "$GRAFANA_URL/api/v1/provisioning/folder/$FOLDER_UID/rule-groups/fishing-$g" > /dev/null && echo "fishing-$g OK"
 done
+rm -f /tmp/fishing-{app,infra,service}.json
 unset TOKEN
 ```
 
