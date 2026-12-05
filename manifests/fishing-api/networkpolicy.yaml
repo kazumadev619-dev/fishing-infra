@@ -1,0 +1,20 @@
+# fishing-api への入口を Next の Pod だけに絞る。内部トークンが無いルート
+# （/api/auth/*、/api/locations/search）は、この制限だけが守る。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fishing-api-ingress
+  namespace: fishing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fishing-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fishing-app
+      ports:
+        - port: 8080
+          protocol: TCP
