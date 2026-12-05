@@ -1,0 +1,15 @@
+# fishing-api の非機密の環境変数。機密は secret.enc.yaml に置く。
+# 名前は固定なので、直したら適用のあとに rollout restart が要る（README.md）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fishing-api-config
+  namespace: fishing
+  labels:
+    app.kubernetes.io/name: fishing-api
+data:
+  PORT: "8080"
+  GIN_MODE: release
+  APP_BASE_URL: https://fishing.kazuma-lab.com
+  # 論理 DB 1 が Go の割り当て（DB 0 は Next）
+  REDIS_URL: redis://redis.fishing.svc.cluster.local:6379/1
