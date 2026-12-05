@@ -18,11 +18,13 @@ Secret の読み書き、Job の削除、ほかの Deployment の変更はでき
 
 ### 分けても防げないこと
 
+分離は片方向である。Next の `ci-deployer` は namespace 全体の Deployment と Job の権限を持つので、
+`fishing-api` の定義も変えられる。
+
 この分離で防げるのは、取り違えによる Next の定義の変更や Secret の直接の読み出しまでである。
 CI のトークンが漏れた場合は防げない。RBAC は Pod の中身を制限できないので、Job の作成や
 Deployment の patch ができれば、namespace `fishing` のほかの Secret を参照する Pod や、
-ほかの ServiceAccount で動く Pod を作れる。漏れた場合は下の手順で失効させ、namespace の
-Secret の値もすべて変える。
+ほかの ServiceAccount で動く Pod を作れる。漏れた場合は下の「漏れた場合」を行う。
 
 ## 適用と kubeconfig
 
@@ -32,8 +34,10 @@ Pi 上で `./bootstrap.sh` を流す（`manifests/rbac/` をまとめて適用�
 `gh` にログインしている端末（Pi）では、そのまま登録する。
 
 ```bash
-(set -o pipefail; ./scripts/make-kubeconfig.sh fishing-api-deployer | base64 -w0 \
-  | gh secret set KUBECONFIG_B64 -R kazumadev619-dev/Fishing-api)
+(set -euo pipefail
+  # 作れなかったときに空の値で上書きしないよう、先に作り切る
+  kc=$(./scripts/make-kubeconfig.sh fishing-api-deployer)
+  printf '%s\n' "$kc" | base64 -w0 | gh secret set KUBECONFIG_B64 -R kazumadev619-dev/Fishing-api)
 ```
 
 `server` は `https://127.0.0.1:6443` である。CI は `cloudflared access tcp` でこのポートを
@@ -61,3 +65,16 @@ kubectl apply -f manifests/rbac/fishing-api-deployer.yaml
 ```
 
 そのあと kubeconfig を作り直して `KUBECONFIG_B64` を更新する。
+
+## 漏れた場合
+
+失効だけでは、書き換えられた定義や作られた Pod が残る。
+
+1. `fishing-api-deployer-token` を失効させる（上の手順。kubeconfig の再登録は最後に行う）。
+2. Pod 経由で `ci-deployer` のトークンも読めるので、これも失効させる（README の「災害復旧」の 4）。
+3. namespace `fishing` の Job、Pod、Deployment、CronJob を確かめ、覚えの無いものを消す。
+4. Deployment `fishing-api` と CronJob `fishing-api-db-migrate` は、`delete` してから適用し直す
+   （`apply` は後から足されたコンテナを消さないことがあり、適用のスクリプトは今のイメージを引き継ぐ）。
+   イメージは信頼できるコミットから Fishing-api の deploy で入れ直す。
+5. namespace `fishing` の Secret の値をすべて変える。
+6. 両方の kubeconfig を作り直して、それぞれのリポジトリに登録する。
