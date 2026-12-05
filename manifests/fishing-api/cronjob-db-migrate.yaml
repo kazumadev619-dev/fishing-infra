@@ -12,6 +12,8 @@ spec:
   suspend: true
   # 必須の項目なので置くだけ
   schedule: "0 0 1 1 *"
+  # 時刻で作る Job にだけ効く。CI の create job は止めないので、同時実行は CI の concurrency と
+  # /migrate の advisory lock で防ぐ
   concurrencyPolicy: Forbid
   jobTemplate:
     metadata:

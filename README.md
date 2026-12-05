@@ -54,6 +54,8 @@ ConfigMap / Secret / Job のみを持つ。Fishing-api はマニフェストを�
 
 fishing-api の定義は `bootstrap.sh` に含めず、`./scripts/apply-fishing-api.sh` で適用する
 （[手順](manifests/fishing-api/README.md)）。
+k3s を再構築した場合は、`bootstrap.sh` のあとにこれも流し、Fishing-api の deploy を
+`workflow_dispatch` で流し直す（適用しただけではイメージが実在しないタグのままになる）。
 
 **CI からは実行しない。** cloudflared の設定を CI から壊すと、CI 自身がクラスタに
 到達できなくなり、Pi への SSH でしか復旧できなくなる。

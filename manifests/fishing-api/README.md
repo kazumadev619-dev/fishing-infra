@@ -103,11 +103,10 @@ check fishing-api-migrate-secret DATABASE_URL_DIRECT
 
 ```bash
 for s in fishing-api-secret fishing-app-secret; do
-  v=$(kubectl -n fishing get secret "$s" -o jsonpath='{.data.INTERNAL_TOKEN_SECRET}' | base64 -d)
-  [ "${#v}" -ge 32 ] && len=OK || len=NG
-  echo "$s length>=32:$len sha256:$(printf %s "$v" | sha256sum | cut -c1-64)"
+  get() { kubectl -n fishing get secret "$s" -o jsonpath='{.data.INTERNAL_TOKEN_SECRET}' | base64 -d; }
+  [ "$(get | wc -c)" -ge 32 ] && len=OK || len=NG
+  echo "$s length>=32:$len sha256:$(get | sha256sum | cut -c1-64)"
 done
-unset v
 ```
 
 2 行とも `length>=32:OK` で、sha256 が一致すること。
