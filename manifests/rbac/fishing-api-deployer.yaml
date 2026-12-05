@@ -1,0 +1,61 @@
+# Fishing-api の CI 用。Next の ci-deployer とは分ける（Fishing-api#27）。
+# CI が行うのは、イメージの差し替え、rollout status / undo、migrate の Job の作成と確認だけ。
+# Secret・Service・NetworkPolicy・ConfigMap の権限は持たせない。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fishing-api-deployer
+  namespace: fishing
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fishing-api-deployer-token
+  namespace: fishing
+  annotations:
+    kubernetes.io/service-account.name: fishing-api-deployer
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fishing-api-deployer
+  namespace: fishing
+rules:
+  # set image / rollout status / rollout undo。list と watch は、kubectl が
+  # metadata.name で絞って呼ぶので resourceNames が効く
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["fishing-api"]
+    verbs: ["get", "list", "watch", "patch"]
+  # rollout status / undo が ReplicaSet を読む（名前は事前に決まらない）
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+  # migrate のひな形のイメージの差し替えと、create job --from の読み取り
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["fishing-api-db-migrate"]
+    verbs: ["get", "patch"]
+  # create には resourceNames が効かない
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fishing-api-deployer
+  namespace: fishing
+subjects:
+  - kind: ServiceAccount
+    name: fishing-api-deployer
+    namespace: fishing
+roleRef:
+  kind: Role
+  name: fishing-api-deployer
+  apiGroup: rbac.authorization.k8s.io

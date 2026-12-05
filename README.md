@@ -61,7 +61,8 @@ ConfigMap / Secret / Job のみを持つ。
    GitHub Secrets の `KUBECONFIG_B64` を更新する。
 4. **CI トークンを失効させる場合**: `kubectl -n fishing delete secret ci-deployer-token`
    → `kubectl apply -f manifests/rbac/token-secret.yaml` → kubeconfig 再生成 →
-   GitHub Secrets 更新。
+   GitHub Secrets 更新。Fishing-api の CI 用は
+   [`docs/ci-fishing-api.md`](docs/ci-fishing-api.md) を参照。k3s の再構築（3）でも両方を更新する。
 
 ## 監視（Grafana Cloud）
 
