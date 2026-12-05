@@ -50,8 +50,8 @@
     },
     {
       "type": "timeseries",
-      "title": "API ルートの応答時間（p50・p95）",
-      "description": "SERVER スパンの所要時間（TraceQL メトリクス）。値が2のべき乗に丸められるため目安として見る。画面（/dashboard 等）はストリーミングのため右のパネルで測る",
+      "title": "ルートの応答時間（p50・p95）",
+      "description": "パス入りの名前を持つ SERVER スパン（GET /dashboard など）の所要時間。画面も API も含む。値が2のべき乗に丸められるため目安として見る",
       "datasource": {
         "type": "tempo",
         "uid": "${DS_TEMPO}"
@@ -59,7 +59,7 @@
       "id": 2,
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 1
       },
@@ -78,45 +78,7 @@
           "refId": "A",
           "queryType": "traceql",
           "metricsQueryType": "range",
-          "query": "{ resource.service.name = \"fishing-conditions-app\" && span:kind = server } | quantile_over_time(span:duration, .5, .95) by (span.http.target)",
-          "datasource": {
-            "type": "tempo",
-            "uid": "${DS_TEMPO}"
-          }
-        }
-      ]
-    },
-    {
-      "type": "timeseries",
-      "title": "画面の応答時間（p50・p95）",
-      "description": "/dashboard 等の描画スパン（next.span_type = AppRender.getBodyResult）の所要時間。ストリーミングで SERVER スパンが先に終わるため、描画スパンで測る",
-      "datasource": {
-        "type": "tempo",
-        "uid": "${DS_TEMPO}"
-      },
-      "id": 3,
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 1
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ns",
-          "custom": {
-            "fillOpacity": 10,
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "queryType": "traceql",
-          "metricsQueryType": "range",
-          "query": "{ resource.service.name = \"fishing-conditions-app\" && span.next.span_type = \"AppRender.getBodyResult\" } | quantile_over_time(span:duration, .5, .95) by (span:name)",
+          "query": "{ resource.service.name = \"fishing-conditions-app\" && span:kind = server && name =~ \"[A-Z]+ /.*\" } | quantile_over_time(span:duration, .5, .95) by (name)",
           "datasource": {
             "type": "tempo",
             "uid": "${DS_TEMPO}"
@@ -127,7 +89,7 @@
     {
       "type": "timeseries",
       "title": "ルート・状態コードごとの件数",
-      "description": "SERVER スパンのルート（http.target）と状態コード（http.status_code）ごとの件数。/healthz と /readyz はアプリ側の sampler で除外済み",
+      "description": "ルート（スパン名）と状態コード（http.status_code）ごとの件数。/healthz と /readyz はアプリ側の sampler で除外済み。proxy の中だけで失敗したリクエストは数えられない",
       "datasource": {
         "type": "tempo",
         "uid": "${DS_TEMPO}"
@@ -154,7 +116,7 @@
           "refId": "A",
           "queryType": "traceql",
           "metricsQueryType": "range",
-          "query": "{ resource.service.name = \"fishing-conditions-app\" && span:kind = server } | count_over_time() by (span.http.target, span.http.status_code)",
+          "query": "{ resource.service.name = \"fishing-conditions-app\" && span:kind = server && name =~ \"[A-Z]+ /.*\" } | count_over_time() by (name, span.http.status_code)",
           "datasource": {
             "type": "tempo",
             "uid": "${DS_TEMPO}"
@@ -164,11 +126,11 @@
     },
     {
       "type": "timeseries",
-      "title": "5xx の割合",
-      "description": "SERVER スパンのうち状態コード 5xx（上流障害による 502・504 を含む）の割合。5xx が0件の時間帯は線が出ない。アラート（5分で5%超え）は Prometheus の span metrics で監視する",
+      "title": "5xx の割合（5分窓）",
+      "description": "span metrics から出す 5xx（上流障害による 502・504 を含む）の割合。アラート fishing-app-5xx-rate と同じ式。リクエストの無い時間帯は線が出ない",
       "datasource": {
-        "type": "tempo",
-        "uid": "${DS_TEMPO}"
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
       },
       "id": 5,
       "gridPos": {
@@ -192,12 +154,11 @@
       "targets": [
         {
           "refId": "A",
-          "queryType": "traceql",
-          "metricsQueryType": "range",
-          "query": "({ resource.service.name = \"fishing-conditions-app\" && span:kind = server && span.http.status_code >= 500 } | count_over_time()) / ({ resource.service.name = \"fishing-conditions-app\" && span:kind = server } | count_over_time())",
+          "expr": "(sum((traces_span_metrics_calls_total{service_name=\"fishing-conditions-app\",span_kind=\"SPAN_KIND_SERVER\",span_name=~\"[A-Z]+ /.*\",http_status_code=~\"5..\"} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name=\"fishing-conditions-app\",span_kind=\"SPAN_KIND_SERVER\",span_name=~\"[A-Z]+ /.*\",http_status_code=~\"5..\"}[5m])) or vector(0)) / (sum((traces_span_metrics_calls_total{service_name=\"fishing-conditions-app\",span_kind=\"SPAN_KIND_SERVER\",span_name=~\"[A-Z]+ /.*\"} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name=\"fishing-conditions-app\",span_kind=\"SPAN_KIND_SERVER\",span_name=~\"[A-Z]+ /.*\"}[5m])) > 0)",
+          "legendFormat": "5xx",
           "datasource": {
-            "type": "tempo",
-            "uid": "${DS_TEMPO}"
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
           }
         }
       ]
@@ -242,7 +203,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (server_address) (increase(fishing_upstream_request_duration_seconds_count[$__rate_interval]))",
+          "expr": "sum by (server_address) ((fishing_upstream_request_duration_seconds_count unless fishing_upstream_request_duration_seconds_count offset $__rate_interval) or increase(fishing_upstream_request_duration_seconds_count[$__rate_interval]))",
           "legendFormat": "{{server_address}}",
           "datasource": {
             "type": "prometheus",
@@ -279,7 +240,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=\"\"}[$__rate_interval]))",
+          "expr": "sum by (server_address, error_type) ((fishing_upstream_request_duration_seconds_count{error_type!=\"\"} unless fishing_upstream_request_duration_seconds_count offset $__rate_interval) or increase(fishing_upstream_request_duration_seconds_count{error_type!=\"\"}[$__rate_interval]))",
           "legendFormat": "{{server_address}} / {{error_type}}",
           "datasource": {
             "type": "prometheus",
@@ -291,7 +252,7 @@
     {
       "type": "timeseries",
       "title": "上流ごとの所要時間（p50・p95）",
-      "description": "上流への HTTP 1回あたりの所要時間（リトライの待ち時間は含まない）",
+      "description": "上流への HTTP 1回あたりの所要時間（リトライの待ち時間は含まない）。1時間窓で、呼び出しが少ないと値が出ない",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -316,7 +277,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.50, sum by (le, server_address) (rate(fishing_upstream_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.50, sum by (le, server_address) (rate(fishing_upstream_request_duration_seconds_bucket[1h])))",
           "legendFormat": "{{server_address}} (p50)",
           "datasource": {
             "type": "prometheus",
@@ -325,7 +286,7 @@
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le, server_address) (rate(fishing_upstream_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, server_address) (rate(fishing_upstream_request_duration_seconds_bucket[1h])))",
           "legendFormat": "{{server_address}} (p95)",
           "datasource": {
             "type": "prometheus",
@@ -376,7 +337,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "((sum by (cache_prefix) (increase(fishing_cache_lookups_total{cache_result=\"hit\"}[1h]))) or (sum by (cache_prefix) (increase(fishing_cache_lookups_total[1h])) * 0)) / (sum by (cache_prefix) (increase(fishing_cache_lookups_total[1h])) > 0)",
+          "expr": "(sum by (cache_prefix) ((fishing_cache_lookups_total{cache_result=\"hit\"} unless fishing_cache_lookups_total offset 1h) or increase(fishing_cache_lookups_total{cache_result=\"hit\"}[1h])) or sum by (cache_prefix) (fishing_cache_lookups_total) * 0) / (sum by (cache_prefix) ((fishing_cache_lookups_total unless fishing_cache_lookups_total offset 1h) or increase(fishing_cache_lookups_total[1h])) > 0)",
           "legendFormat": "{{cache_prefix}}",
           "datasource": {
             "type": "prometheus",

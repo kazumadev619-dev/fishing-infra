@@ -76,7 +76,7 @@ ADR-005 と #282。
 | アプリのトレース（Alloy の 4317 / 4318 で受ける） | OTLP gateway |
 
 `fishing` の ResourceQuota の外（`monitoring`）で動く。Alloy は requests 128Mi / limits 512Mi。
-5xx 割合のアラートのため、`manifests/monitoring/k8s-monitoring-values.yaml` で `applicationObservability.connectors.spanMetrics` を有効にし、`http.status_code` を次元に追加している。
+5xx 割合のアラートのため、`manifests/monitoring/k8s-monitoring-values.yaml` で `applicationObservability.connectors.spanMetrics` を有効にし、`http.status_code` を次元に追加し、ヒストグラムのバケットは 4 つ（100ms・500ms・1s・5s）にしている。
 
 - ダッシュボード: [`manifests/monitoring/dashboards/`](manifests/monitoring/dashboards/README.md)（インフラ用 `fishing-trends-infra.json`、アプリ用 `fishing-app.json`）
 - アラート: [`manifests/monitoring/alerts/`](manifests/monitoring/alerts/README.md)（アプリ側の 2 ルール `fishing-app-alerts.yaml` と登録・確認手順）

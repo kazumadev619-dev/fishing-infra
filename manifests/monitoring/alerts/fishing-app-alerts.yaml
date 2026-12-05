@@ -4,8 +4,11 @@
 # 注意:
 # - datasourceUid の "${DS_PROMETHEUS}" は、Grafana Cloud の Prometheus データソース UID
 #   （Connections → Data sources → grafanacloud-…-prom）に置き換えて取り込む。
-# - 5xx の割合ルールで使っているラベル名（service_name / span_kind / http_status_code）は、
-#   Pi へ k8s-monitoring-values.yaml を反映した後に Explore で実名を確認し、差分があれば合わせる。
+# - 5xx の割合ルールのラベル名と値（span_kind の値 / http_status_code / span_name）は未確認。
+#   span metrics がまだ本番に無いため、Pi へ反映した後に Explore で確認し、差分があれば合わせる。
+# - 新しくできた系列の最初の値は rate / increase では 0 になるため、
+#   (m unless m offset <窓>) or increase(m[<窓>]) の形で数える（#6）。
+# - 窓を過ぎると値が 0 に戻るので、for は 1m にする（5分・10分は窓の長さが表す）。
 # - 件数の下限は設けていない（ADR-005 に従う）。誤報が多ければ下限の追加を検討する。
 apiVersion: 1
 groups:
@@ -29,8 +32,7 @@ groups:
                 uid: "${DS_PROMETHEUS}"
               editorMode: code
               expr: >-
-                (sum(rate(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",http_status_code=~"5.."}[5m])) or vector(0))
-                / (sum(rate(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER"}[5m])) > 0)
+                (sum((traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*",http_status_code=~"5.."} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*",http_status_code=~"5.."}[5m])) or vector(0)) / (sum((traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*"} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*"}[5m])) > 0)
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -64,7 +66,7 @@ groups:
               type: threshold
         noDataState: OK
         execErrState: Error
-        for: 5m
+        for: 1m
         annotations:
           summary: "fishing-conditions-app の 5xx 割合が 5% を超えました"
           description: >-
@@ -88,8 +90,7 @@ groups:
                 uid: "${DS_PROMETHEUS}"
               editorMode: code
               expr: >-
-                (sum by (server_address) (rate(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])) or (sum by (server_address) (rate(fishing_upstream_request_duration_seconds_count[10m])) * 0))
-                / (sum by (server_address) (rate(fishing_upstream_request_duration_seconds_count[10m])) > 0)
+                (sum by (server_address) ((fishing_upstream_request_duration_seconds_count{error_type!=""} unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])) or sum by (server_address) (fishing_upstream_request_duration_seconds_count) * 0) / (sum by (server_address) ((fishing_upstream_request_duration_seconds_count unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count[10m])) > 0)
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -106,7 +107,7 @@ groups:
                 uid: "${DS_PROMETHEUS}"
               editorMode: code
               expr: >-
-                topk by (server_address) (1, sum by (server_address, error_type) (increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])))
+                topk by (server_address) (1, sum by (server_address, error_type) ((fishing_upstream_request_duration_seconds_count{error_type!=""} unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])))
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -140,7 +141,7 @@ groups:
               type: threshold
         noDataState: OK
         execErrState: Error
-        for: 10m
+        for: 1m
         annotations:
           summary: "上流 API（{{ $labels.server_address }}）のエラー率が 20% を超えました"
           description: >-
