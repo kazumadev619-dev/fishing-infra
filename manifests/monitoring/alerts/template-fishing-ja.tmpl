@@ -1,0 +1,10 @@
+{{ define "fishing-ja.title" }}{{ if eq .Status "firing" }}【発生】{{ else }}【解決】{{ end }}{{ .CommonLabels.alertname }}{{ end }}{{ define "fishing-ja.text" }}{{ range .Alerts }}{{ if eq .Status "firing" }}■ 発生中{{ else }}■ 解決しました{{ end }}
+概要: {{ .Annotations.summary }}
+{{ if .Annotations.description }}詳細: {{ .Annotations.description }}
+{{ end }}{{ if .Annotations.impact }}影響: {{ .Annotations.impact }}
+{{ end }}{{ if .Annotations.action }}対応: {{ .Annotations.action }}
+{{ end }}開始: {{ (.StartsAt | tz "Asia/Tokyo") | date "2006-01-02 15:04" }}（日本時間）
+{{ if eq .Status "resolved" }}解決: {{ (.EndsAt | tz "Asia/Tokyo") | date "2006-01-02 15:04" }}（日本時間）
+{{ end }}ダッシュボード: https://orangesushi3092.grafana.net/d/fishing-app
+
+{{ end }}{{ end }}

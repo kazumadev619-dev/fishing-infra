@@ -1,0 +1,415 @@
+# Grafana Cloud のルールグループ fishing-service（2026-12-05 に書き出した状態）
+# ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage のデータソース UID に置き換えて使う。
+# 取り込み方と各ルールの説明は README.md。
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: fishing-service
+      folder: fishing
+      interval: 1m
+      rules:
+        - uid: fishing-app-down
+          title: アプリが止まっている
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: max(kube_deployment_status_replicas_available{cluster="fishing-pi",namespace="fishing",deployment="fishing-app"})
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 2m
+          annotations:
+            action: Pi で kubectl -n fishing get pods を実行し、fishing-app の Pod の状態とログ（kubectl -n fishing logs deploy/fishing-app）を確かめてください
+            impact: 利用者がサイトを開けません（エラー画面になります）
+            summary: アプリ（fishing-app）の動いている Pod が 0 台になりました
+          labels:
+            service: fishing
+            severity: critical
+          isPaused: false
+        - uid: fishing-tunnel-down
+          title: 外からサイトに届かない（Cloudflare のトンネルが止まっている）
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: max(kube_deployment_status_replicas_available{cluster="fishing-pi",namespace="fishing",deployment="cloudflared"})
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 2m
+          annotations:
+            action: Pi で kubectl -n fishing get pods と kubectl -n fishing logs deploy/cloudflared を確かめてください
+            impact: アプリが動いていても、インターネットからサイトに届きません
+            summary: Cloudflare のトンネル（cloudflared）の動いている Pod が 0 台になりました
+          labels:
+            service: fishing
+            severity: critical
+          isPaused: false
+        - uid: fishing-redis-down
+          title: キャッシュ（Redis）が使えない
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: min(redis_up{cluster="fishing-pi"})
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 2m
+          annotations:
+            action: Pi で kubectl -n fishing get pods と kubectl -n fishing logs deploy/redis -c redis を確かめてください
+            impact: サイトは動きますが、天気・潮汐を毎回外部から取りに行くので表示が遅くなり、外部 API の回数も増えます
+            summary: Redis に接続できなくなりました
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false
+        - uid: fishing-pod-restarting
+          title: Pod の再起動が続いている
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: sum by (pod, container) (increase(kube_pod_container_status_restarts_total{cluster="fishing-pi",namespace="fishing"}[15m]))
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 2
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            action: kubectl -n fishing describe pod {{ $labels.pod }} で、再起動の理由（OOMKilled など）を確かめてください
+            impact: 再起動のあいだ、サイトが一時的に開けなかったり、エラーになったりします
+            summary: '{{ $labels.pod }} の {{ $labels.container }} が、15分間に3回以上再起動しました'
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false
+        - uid: fishing-memory-near-limit
+          title: Pod のメモリが上限に近い
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: max by (pod, container) (container_memory_working_set_bytes{cluster="fishing-pi",namespace="fishing",container!=""}) / max by (pod, container) (kube_pod_container_resource_limits{cluster="fishing-pi",namespace="fishing",resource="memory"})
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.9
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 10m
+          annotations:
+            action: ダッシュボード「Fishing 傾向監視（インフラ）」のメモリの推移を確かめ、上限を上げるか原因を調べてください
+            impact: 上限を超えると Pod が強制的に止められ（OOMKilled）、サイトが一時的に開けなくなります
+            summary: '{{ $labels.pod }} の {{ $labels.container }} のメモリが、上限の {{ humanizePercentage $values.A.Value }} になっています'
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false
+        - uid: fishing-pi-disk-full
+          title: Pi のディスクの空きが少ない
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: 1 - min(node_filesystem_avail_bytes{cluster="fishing-pi",mountpoint="/"} / node_filesystem_size_bytes{cluster="fishing-pi",mountpoint="/"})
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.85
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 15m
+          annotations:
+            action: 'Pi で sudo k3s crictl rmi --prune で使っていないイメージを消し、df -h で空きを確かめてください（fishing-infra #5 も参照）'
+            impact: いっぱいになると、Pod の起動やログの書き込みができなくなり、サイトが止まります
+            summary: Pi のディスク（/）の使用率が {{ humanizePercentage $values.A.Value }} になりました
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false
+        - uid: fishing-pi-memory-low
+          title: Pi のメモリの空きが少ない
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: min(node_memory_MemAvailable_bytes{cluster="fishing-pi"} / node_memory_MemTotal_bytes{cluster="fishing-pi"})
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 10m
+          annotations:
+            action: Pi で kubectl top pod -A と free -h を実行し、メモリを使っている Pod を確かめてください
+            impact: 足りなくなると、Pod が止められたり、Pi 全体の動きが遅くなったりします
+            summary: Pi の使えるメモリが {{ humanizePercentage $values.A.Value }} まで減りました
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false

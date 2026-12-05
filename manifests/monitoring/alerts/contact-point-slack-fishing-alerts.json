@@ -1,0 +1,10 @@
+{
+  "name": "slack-fishing-alerts",
+  "type": "slack",
+  "disableResolveMessage": false,
+  "settings": {
+    "text": "{{ template \"fishing-ja.text\" . }}",
+    "title": "{{ template \"fishing-ja.title\" . }}"
+  },
+  "note": "Webhook の URL は秘密の値なので含めていない。Slack の Incoming Webhook の URL をオーナーが貼る"
+}

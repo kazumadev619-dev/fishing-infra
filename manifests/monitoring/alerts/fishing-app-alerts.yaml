@@ -1,152 +1,144 @@
-# Grafana Alerting ルール定義（書き出し形式）
-# 方針: FishingConditionsApp docs/adr/005-monitoring-platform.md / fishing-infra #6
-#
-# 注意:
-# - datasourceUid の "${DS_PROMETHEUS}" は、Grafana Cloud の Prometheus データソース UID
-#   （Connections → Data sources → grafanacloud-…-prom）に置き換えて取り込む。
-# - 5xx の割合ルールのラベル名と値（span_kind の値 / http_status_code / span_name）は未確認。
-#   span metrics がまだ本番に無いため、Pi へ反映した後に Explore で確認し、差分があれば合わせる。
-# - 新しくできた系列の最初の値は rate / increase では 0 になるため、
-#   (m unless m offset <窓>) or increase(m[<窓>]) の形で数える（#6）。
-# - 窓を過ぎると値が 0 に戻るので、for は 1m にする（5分・10分は窓の長さが表す）。
-# - 件数の下限は設けていない（ADR-005 に従う）。誤報が多ければ下限の追加を検討する。
+# Grafana Cloud のルールグループ fishing-app（2026-12-05 に書き出した状態）
+# ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage のデータソース UID に置き換えて使う。
+# 取り込み方と各ルールの説明は README.md。
 apiVersion: 1
 groups:
-  - orgId: 1
-    name: fishing-app
-    folder: fishing
-    interval: 1m
-    rules:
-      - uid: fishing-app-5xx-rate
-        title: "5xx の割合が 5% 超え（5分間）"
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: "${DS_PROMETHEUS}"
-            model:
-              datasource:
-                type: prometheus
-                uid: "${DS_PROMETHEUS}"
-              editorMode: code
-              expr: >-
-                (sum((traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*",http_status_code=~"5.."} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*",http_status_code=~"5.."}[5m])) or vector(0)) / (sum((traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*"} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*"}[5m])) > 0)
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              range: false
-              refId: A
-          - refId: C
-            relativeTimeRange:
-              from: 600
-              to: 0
-            datasourceUid: "__expr__"
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 0.05
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params:
-                      - C
-                  reducer:
-                    params: []
-                    type: last
-                  type: query
-              datasource:
-                type: __expr__
-                uid: "__expr__"
-              expression: A
-              refId: C
-              type: threshold
-        noDataState: OK
-        execErrState: Error
-        for: 1m
-        annotations:
-          summary: "fishing-conditions-app の 5xx 割合が 5% を超えました"
-          description: >-
-            直近5分間の 5xx 割合: {{ humanizePercentage $values.A.Value }}（閾値: 5%）。
-            上流障害で返す 502 / 504 も含みます。ダッシュボード fishing-app と Tempo のトレースを確認してください。
-        labels:
-          service: fishing
-
-      - uid: fishing-app-upstream-error-rate
-        title: "上流 API のエラー率が 20% 超え（10分間）"
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 900
-              to: 0
-            datasourceUid: "${DS_PROMETHEUS}"
-            model:
-              datasource:
-                type: prometheus
-                uid: "${DS_PROMETHEUS}"
-              editorMode: code
-              expr: >-
-                (sum by (server_address) ((fishing_upstream_request_duration_seconds_count{error_type!=""} unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])) or sum by (server_address) (fishing_upstream_request_duration_seconds_count) * 0) / (sum by (server_address) ((fishing_upstream_request_duration_seconds_count unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count[10m])) > 0)
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              range: false
-              refId: A
-          - refId: B
-            relativeTimeRange:
-              from: 900
-              to: 0
-            datasourceUid: "${DS_PROMETHEUS}"
-            model:
-              datasource:
-                type: prometheus
-                uid: "${DS_PROMETHEUS}"
-              editorMode: code
-              expr: >-
-                topk by (server_address) (1, sum by (server_address, error_type) ((fishing_upstream_request_duration_seconds_count{error_type!=""} unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])))
-              instant: true
-              intervalMs: 1000
-              maxDataPoints: 43200
-              range: false
-              refId: B
-          - refId: C
-            relativeTimeRange:
-              from: 900
-              to: 0
-            datasourceUid: "__expr__"
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - 0.2
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params:
-                      - C
-                  reducer:
-                    params: []
-                    type: last
-                  type: query
-              datasource:
-                type: __expr__
-                uid: "__expr__"
-              expression: A
-              refId: C
-              type: threshold
-        noDataState: OK
-        execErrState: Error
-        for: 1m
-        annotations:
-          summary: "上流 API（{{ $labels.server_address }}）のエラー率が 20% を超えました"
-          description: >-
-            上流: {{ $labels.server_address }} / 直近10分間のエラー率: {{ humanizePercentage $values.A.Value }}（閾値: 20%）。
-            {{ if $values.B }}最多 error_type: {{ index $values.B.Labels "error_type" }}（{{ printf "%.0f" $values.B.Value }}件）。{{ end }}
-            詳細はダッシュボード fishing-app の「エラー種別ごとの数」を確認してください。
-        labels:
-          service: fishing
+    - orgId: 1
+      name: fishing-app
+      folder: fishing
+      interval: 1m
+      rules:
+        - uid: fishing-app-5xx-rate
+          title: 5xx の割合が 5% 超え（5分間）
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: (sum((traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*",http_status_code=~"5.."} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*",http_status_code=~"5.."}[5m])) or vector(0)) / (sum((traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*"} unless traces_span_metrics_calls_total offset 5m) or increase(traces_span_metrics_calls_total{service_name="fishing-conditions-app",span_kind="SPAN_KIND_SERVER",span_name=~"[A-Z]+ /.*"}[5m])) > 0)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.05
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            action: ダッシュボード fishing-app の「ルート・状態コードごとの件数」で、どの画面・API かを確かめてください。上流の障害が原因なら、外部 API のアラートも一緒に出ます
+            description: '直近5分間の 5xx 割合: {{ humanizePercentage $values.A.Value }}（閾値: 5%）。 上流障害で返す 502 / 504 も含みます。ダッシュボード fishing-app と Tempo のトレースを確認してください。'
+            impact: 一部の利用者に、エラー画面や「データを取得できません」が出ています
+            summary: fishing-conditions-app の 5xx 割合が 5% を超えました
+          labels:
+            service: fishing
+          isPaused: false
+        - uid: fishing-app-upstream-error-rate
+          title: 上流 API のエラー率が 20% 超え（10分間）
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: (sum by (server_address) ((fishing_upstream_request_duration_seconds_count{error_type!=""} unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])) or sum by (server_address) (fishing_upstream_request_duration_seconds_count) * 0) / (sum by (server_address) ((fishing_upstream_request_duration_seconds_count unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count[10m])) > 0)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: topk by (server_address) (1, sum by (server_address, error_type) ((fishing_upstream_request_duration_seconds_count{error_type!=""} unless fishing_upstream_request_duration_seconds_count offset 10m) or increase(fishing_upstream_request_duration_seconds_count{error_type!=""}[10m])))
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                range: false
+                refId: B
+            - refId: C
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.2
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            action: 外部 API のステータスページを確かめてください。こちらの API キーや回数の上限が原因のこともあります
+            description: '上流: {{ $labels.server_address }} / 直近10分間のエラー率: {{ humanizePercentage $values.A.Value }}（閾値: 20%）。 {{ if $values.B }}最多 error_type: {{ index $values.B.Labels "error_type" }}（{{ printf "%.0f" $values.B.Value }}件）。{{ end }} 詳細はダッシュボード fishing-app の「エラー種別ごとの数」を確認してください。'
+            impact: 天気・潮汐・地点検索の一部が表示されないか、エラーになります（キャッシュに残っている分は出ます）
+            summary: 上流 API（{{ $labels.server_address }}）のエラー率が 20% を超えました
+          labels:
+            service: fishing
+          isPaused: false
