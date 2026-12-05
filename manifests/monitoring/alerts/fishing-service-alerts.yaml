@@ -171,13 +171,13 @@ groups:
                 maxDataPoints: 43200
                 refId: C
                 type: threshold
-          noDataState: OK
+          noDataState: Alerting
           execErrState: Error
           for: 2m
           annotations:
             action: Pi で kubectl -n fishing get pods と kubectl -n fishing logs deploy/redis -c redis を確かめてください
             impact: サイトは動きますが、天気・潮汐を毎回外部から取りに行くので表示が遅くなり、外部 API の回数も増えます
-            summary: Redis に接続できなくなりました
+            summary: Redis に接続できなくなりました（Redis の Pod が無い場合も含む）
           labels:
             service: fishing
             severity: warning

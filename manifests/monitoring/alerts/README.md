@@ -15,7 +15,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 ## ルール一覧
 
-すべてフォルダ `fishing`、ラベル `service=fishing`、評価間隔 1分、No data は `OK`、評価エラーは `Error`。
+すべてフォルダ `fishing`、ラベル `service=fishing`、評価間隔 1分、No data は `OK`（`fishing-redis-down` だけ `Alerting`）、評価エラーは `Error`。
 「待ち」は条件を満たし続けてから発火するまでの時間（`for`）。
 
 | ルール（uid） | 何が起きたら鳴るか | 待ち | severity | 影響 |
@@ -26,7 +26,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 | `fishing-cloud-usage-80` | Grafana Cloud の metrics・logs・traces のどれかが無料枠の 80% を超えた | なし | warning | サイトに影響はない。無料枠を超えるとデータが捨てられるか、課金が発生する |
 | `fishing-app-down` | `fishing-app` の利用可能な Pod が 0 | 2分 | critical | 利用者がサイトを開けない |
 | `fishing-tunnel-down` | `cloudflared` の利用可能な Pod が 0 | 2分 | critical | アプリが動いていても、インターネットから届かない |
-| `fishing-redis-down` | `redis_up` が 0 | 2分 | warning | サイトは動くが表示が遅くなり、外部 API の呼び出しが増える |
+| `fishing-redis-down` | `redis_up` が 0、またはデータが無い | 2分 | warning | サイトは動くが表示が遅くなり、外部 API の呼び出しが増える |
 | `fishing-pod-restarting` | namespace `fishing` のコンテナが 15分で 3回以上再起動した | なし | warning | 再起動のあいだ、サイトが開けないかエラーになる |
 | `fishing-memory-near-limit` | Pod のメモリが上限の 90% を超えた | 10分 | warning | 超えると OOMKilled になり、サイトが一時的に開けなくなる |
 | `fishing-pi-disk-full` | Pi の `/` の使用率が 85% を超えた | 15分 | warning | いっぱいになると Pod の起動やログの書き込みができず、サイトが止まる |
@@ -36,8 +36,9 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 ### 限界
 
-- No data は `OK` なので、メトリクス自体が無くなると鳴らない。たとえば Redis の Pod ごと無くなると、
-  サイドカーの redis_exporter も止まるため `fishing-redis-down` は鳴らない。Pi か Alloy 全体の停止は `fishing-pi-no-data` が拾う。
+- No data が `OK` のルールは、メトリクス自体が無くなると鳴らない。Pi か Alloy 全体の停止は `fishing-pi-no-data` が拾う。
+- `fishing-redis-down` は、Redis の Pod が無くなってサイドカーの redis_exporter も止まった場合に鳴るよう、No data を `Alerting` にしている。
+  そのため、Pi や Alloy の停止などで `redis_up` が届かないだけでも鳴る。
 - ADR-005 は「データが5分届かない」だが、今の設定は 3分。
 - 新しくできた系列の最初の値は `rate` / `increase` では 0 になるため、`fishing-app` の式は
   `(m unless m offset <窓>) or increase(m[<窓>])` の形で数える。窓を過ぎると 0 に戻るので、待ちは 1分にしている。
