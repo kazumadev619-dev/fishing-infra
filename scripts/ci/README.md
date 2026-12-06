@@ -16,7 +16,7 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 
 ## 確かめる内容
 
-- `apps/` と `*.enc.yaml` の Secret が SOPS で暗号化されている
+- `apps/`（`.yaml`、`.yml`、`.json`）と `*.enc.yaml`、`*.enc.yml` の Secret が SOPS で暗号化されている
 - `apps/` の YAML があるディレクトリに `kustomization.yaml` がある。Flux の Kustomization は `apps/` ではなく
   `clusters/pi/` に置く
 - kustomization がファイルやディレクトリを指す欄は、すべてリポジトリの中の実在するパス（リモートの参照は無い）。
@@ -46,9 +46,10 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 1. **GitHub App**: Settings → Developer settings → GitHub Apps → New。権限は Repository の
    Contents と Pull requests の Read and write だけ。Webhook は無効。fishing-infra だけにインストールする。
 2. **Environment**: fishing-infra の Settings → Environments で `image-update` を作り、
-   Deployment branches を Selected branches の `main` だけにする。先に
+   「Deployment branches and tags」を「Selected branches and tags」にし、追加するルールは Ref type を Branch、
+   名前を `main` の1つだけにする。先に
    `gh api repos/kazumadev619-dev/fishing-infra/environments -q '.environments[].name'` を実行し、
-   `image-update` が保護の無いまま自動で作られていたら、作り直さずに Deployment branches を同じ設定にする。
+   `image-update` が保護の無いまま自動で作られていたら、作り直さずに同じ設定にする。
 3. その Environment に、secret `APP_PRIVATE_KEY`（App の秘密鍵。画面で貼り、手元のファイルは消す）と
    variable `APP_CLIENT_ID` を登録する。
 4. リポジトリの variable `IMAGE_UPDATE_ENABLED` を `true` にする:
@@ -69,9 +70,11 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
    (a) はバイパスが無いので、チェックが通らないと直す PR も止まる。`verify` は main の `scripts/ci` を使うため、
    main の検証コードや `install-tools.sh` が壊れると、直す PR の `verify` も落ちる。次の順で戻す:
    1. 原因が main 側にあり、PR の中では直せないことをログで確かめる。
-   2. (a) を Disabled にする（Repository admin は設定を変えられる。コマンドは下の「戻し方」）。
+   2. Settings → Rules → Rulesets で `main-required-checks` を開き、Enforcement status を Disabled にして保存する。
+      無効にするのはこれだけで、`main-require-pr` と `main-update-admin-only` は Active のままにする。
    3. 直す PR だけをマージする。`test` と差分は自分で確かめる。
-   4. (a) を Active に戻し、次の PR で `verify` と `test` が走ることを確かめる。
+   4. 同じ画面で Active に戻して保存する。下の「確かめ方」のルールセットのコマンドで、`rules`、`bypass_actors`、
+      `include` が表のとおり残っていることを確かめ、次の PR で `verify` と `test` が走ることも確かめる。
 
    ジョブ名を変えるときも同じで、(a) の必須のチェックの名前を合わせて直す。
 6. **マージをオーナーだけにする**: ルールセット `main-update-admin-only` は設定済みなので、作らずに中身を確かめる。
@@ -85,6 +88,7 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 確かめ方:
 
 ```bash
+gh api repos/kazumadev619-dev/fishing-infra/environments/image-update -q .deployment_branch_policy  # {"custom_branch_policies":true,"protected_branches":false}
 gh api repos/kazumadev619-dev/fishing-infra/environments/image-update/deployment-branch-policies -q '.branch_policies[] | "\(.type):\(.name)"'  # branch:main
 gh api repos/kazumadev619-dev/fishing-infra/rules/branches/main -q '.[].type'
 for id in $(gh api repos/kazumadev619-dev/fishing-infra/rulesets -q '.[].id'); do
@@ -112,17 +116,12 @@ gh run view "$id" -R kazumadev619-dev/fishing-infra --json conclusion -q .conclu
 `apps/` にアプリが無いうちは、PR を作らずに成功する。App で PR を作れることは、
 最初の署名付きタグが出たときに確かめる。
 
-戻し方: 更新を止め、5 の2つのルールセットを Disabled にする。
-6 の `main-update-admin-only` は、この PR の前からあるので残す。
+戻し方:
 
-```bash
-gh variable delete IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra
-for name in main-required-checks main-require-pr; do
-  id=$(gh api repos/kazumadev619-dev/fishing-infra/rulesets -q ".[] | select(.name == \"$name\") | .id")
-  gh api -X PUT "repos/kazumadev619-dev/fishing-infra/rulesets/$id" -f enforcement=disabled -q '{name, enforcement}'
-done
-```
-
-戻したものを有効にするときは、`enforcement=active` にする。
+1. 更新を止める: `gh variable delete IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra`
+2. Settings → Rules → Rulesets で `main-required-checks` と `main-require-pr` を1つずつ開き、
+   Enforcement status を Disabled にして保存する。`main-update-admin-only` は、この PR の前からあるので残す。
+3. 有効に戻すときは同じ画面で Active にし、「確かめ方」のコマンドで `rules`、`bypass_actors`、`include` が
+   表のとおり残っていることを確かめる。
 
 鍵が漏れた疑いがあれば、App の画面で鍵を消し、インストールを外す。

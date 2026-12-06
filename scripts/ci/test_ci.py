@@ -224,6 +224,37 @@ class Verify(Base):
         self.assertIn("暗号化されていない", out)
         self.assertNotIn("hunter2", out)
 
+    def test_plaintext_secret_in_json_and_enc_yml_fails_before_build(self):
+        as_json = json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"},
+                              "stringData": {"A": "hunter2"}}, indent="\t")
+        for path, body in (("apps/fishing-app/x/s.json", as_json),
+                           ("manifests/x/s.enc.yml", secret(value="hunter2"))):
+            with self.subTest(path=path):
+                self.write({path: body})
+                out = "\n".join(verify_apps.check_secret_files(self.root))
+                self.assertIn("暗号化されていない", out)
+                self.assertNotIn("hunter2", out)
+                (self.root / path).unlink()
+
+    def test_enc_yml_without_sops_and_broken_json_fail(self):
+        self.write({"manifests/x/a.enc.yml": "a: hunter2\n", "apps/x/b.json": '{"a": hunter2'})
+        out = "\n".join(verify_apps.check_secret_files(self.root))
+        self.assertIn("a.enc.yml: sops のメタデータが無い", out)
+        self.assertIn("b.json: YAML か JSON として読めない", out)
+        self.assertNotIn("hunter2", out)
+
+    def test_tab_indented_json_that_is_not_a_secret_passes(self):
+        self.write({"apps/x/dashboard.json": json.dumps({"panels": [1]}, indent="\t")})
+        self.assertEqual(verify_apps.check_secret_files(self.root), [])
+
+    def test_image_value_that_is_not_a_string_fails(self):
+        for value in ("", "[a]", "{a: b}"):
+            for extra in (f"      initContainers:\n        - name: i\n          image: {value}\n",
+                          f"      volumes:\n        - name: v\n          image:\n            reference: {value}\n"):
+                with self.subTest(extra=extra):
+                    docs = list(verify_apps.yaml.safe_load_all(workload("Job", "migrate", MIG, extra=extra)))
+                    self.assertIn("許されていないイメージ", "\n".join(verify_apps.check_images("fishing-app", docs)))
+
     def test_unparsable_yaml_does_not_echo_content(self):
         out = self.errors({"manifests/x/secret.enc.yaml": "a: [hunter2\n"})
         self.assertIn("secret.enc.yaml", out)

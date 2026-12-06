@@ -5,6 +5,7 @@
 暗号化ファイルの値は、失敗の出力にも出さない（public なログに残るため）。
 """
 
+import json
 import os
 import re
 import shutil
@@ -71,18 +72,22 @@ def load(text):
     return [d for d in yaml.load_all(text, Loader=yaml.BaseLoader) if d]
 
 
+def text_or_empty(value):
+    """文字列でないイメージは空にして、許されていないイメージとして落とす。"""
+    return value if isinstance(value, str) else ""
+
+
 def images_in(docs):
     for node in walk(docs):
         for key in ("containers", "initContainers", "ephemeralContainers"):
             for container in node.get(key) or []:
                 if isinstance(container, dict):
-                    yield container.get("image", "")
+                    yield text_or_empty(container.get("image"))
         # ImageVolume（volumes[].image.reference）もイメージを取ってくる
         for volume in node.get("volumes") or []:
             if isinstance(volume, dict) and "image" in volume:
                 image = volume["image"]
-                # 形がおかしいものは空のイメージにして、許されていないイメージとして落とす
-                yield image.get("reference", "") if isinstance(image, dict) else ""
+                yield text_or_empty(image.get("reference") if isinstance(image, dict) else None)
 
 
 def repo_of(ref):
@@ -100,15 +105,19 @@ def verified(ref, signer):
 
 def check_secret_files(root):
     errors = []
-    files = set(root.rglob("*.enc.yaml")) | set(root.glob("apps/**/*.yaml")) | set(root.glob("apps/**/*.yml"))
+    files = set(root.rglob("*.enc.yaml")) | set(root.rglob("*.enc.yml"))
+    for suffix in ("yaml", "yml", "json"):
+        files |= set(root.glob(f"apps/**/*.{suffix}"))
     for path in sorted(files):
         name = path.relative_to(root)
         try:
-            docs = load(path.read_text())
-        except (yaml.YAMLError, UnicodeDecodeError):
-            errors.append(f"{name}: YAML として読めない")  # 例外の文は中身を含むので出さない
+            text = path.read_text()
+            # タブで字下げした JSON は YAML として読めないので、JSON は JSON として読む
+            docs = [json.loads(text)] if path.suffix == ".json" else load(text)
+        except (yaml.YAMLError, ValueError):
+            errors.append(f"{name}: YAML か JSON として読めない")  # 例外の文は中身を含むので出さない
             continue
-        if path.name.endswith(".enc.yaml") and not all("sops" in d for d in docs):
+        if path.name.endswith((".enc.yaml", ".enc.yml")) and not all("sops" in d for d in docs):
             errors.append(f"{name}: sops のメタデータが無い。暗号化されていない")
         errors += check_secrets(docs, name)
     return errors
