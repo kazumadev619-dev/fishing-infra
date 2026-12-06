@@ -255,6 +255,35 @@ kubectl patch kustomization <名前> -n flux-system --type merge -p '{"spec":{"s
 
 ### 5. クラスタの age 鍵
 
+#### 監視の権限を絞る（#27。次の確認の前に済ませる）
+
+監視（k8s-monitoring 4.5.3）の operator と Alloy は、これまで `flux-system` の Secret を読めた。
+[`k8s-monitoring-values.yaml`](../../manifests/monitoring/k8s-monitoring-values.yaml) で、operator を `monitoring` の中だけの Role にし、
+Alloy の権限からクラスタ全体の Secret と ConfigMap の読み取りを外した（`monitoring` の中だけ読める）。
+
+**適用は Pi でオーナーが行う。** helm の更新で operator と Alloy が作り直され、メトリクス・ログ・イベントの収集が
+数分止まることがある。アプリをデプロイしていない時間に行う。
+
+#27 をマージしたあと、**Pi** で `git switch main && git pull`。
+
+1. `./scripts/install-monitoring.sh`
+2. 古い Alloy の権限を消す。operator は新しい構成ではクラスタの権限を消せないので、手で消す（先に 1 を済ませる。消す前は、古い権限が残っていて絞れていない）。
+
+   ```bash
+   kubectl delete clusterrolebinding k8s-monitoring-alloy
+   kubectl delete clusterrole k8s-monitoring-alloy
+   ```
+
+3. `kubectl -n monitoring get pods` がすべて Running。`k8s-monitoring-alloy-scoped` の ClusterRole が残り、`k8s-monitoring-alloy`（`-scoped` なし）が無い。
+4. この下の `can-i` の確認を流し、`monitoring` の ServiceAccount が出ないこと。
+5. Grafana で、メトリクス・ログ（`{namespace="fishing"}`）・イベント・アラート（[アラートの README](../../manifests/monitoring/alerts/README.md)）が従来どおり届いていること。
+   絞った状態で動くかは、手元の k3s では確かめきれていない（トークンがダミーで、node-exporter も動かせなかった）。
+
+戻し方: PR を revert して main を取り直し、`./scripts/install-monitoring.sh`。operator が ClusterRole を持つ構成に戻る。
+`k8s-monitoring-alloy-scoped` が残れば `kubectl delete clusterrolebinding,clusterrole k8s-monitoring-alloy-scoped`。
+
+#### 読める ServiceAccount の確認
+
 **Pi**: 鍵を作る前に、`sops-age` を置く `flux-system` の Secret を誰が読めるかを確かめる。
 `list` と `watch` でも中身まで読めるので、3つとも調べる。対象はすべての namespace の ServiceAccount で、
 `no` 以外の答えだけが出る。
@@ -274,19 +303,9 @@ done
 - Flux: `flux-system` の `source-controller`、`kustomize-controller`
 - k3s の既定の部品（`kube-system`）: `traefik`、`helm-traefik`、`helm-traefik-crd`、`generic-garbage-collector`、
   `namespace-controller`、`resourcequota-controller`（k3s v1.34.6 を手元で起動して確認。Pi では未確認）
-- 監視（`monitoring`、k8s-monitoring 4.5.3）: `k8s-monitoring-alloy-operator`、`k8s-monitoring-alloy`
-  （chart の描画からの見込み。Pi では未確認）。`kube-state-metrics` は手順 3 の適用後は出ない。
+- 監視（`monitoring`）は出ない。出たら、上の「監視の権限を絞る」を済ませていない。
 
-Flux と k3s の部品はクラスタの土台なので、信頼の範囲に含める。監視は判断が要る。
-`k8s-monitoring-alloy-operator` は ClusterRole や ClusterRoleBinding も書き換えられる、実質 cluster-admin 相当の
-権限を持つ。Secret の読み取りだけを外しても境界にならない。次から選ぶ。
-
-- **A（推奨）: 監視を信頼の範囲に含めて進む。** 今でも operator は全権を持ち、監視はクラスタにある Secret の現物を
-  読める。`sops-age` を置いて増えるのは、公開リポジトリに残る `apps/` の暗号文（過去の値を含む）を
-  復号できることである。鍵を更新するまでは、将来の `apps/` の暗号文や、まだ適用していないブランチの暗号文も復号できる。
-- **B: operator の権限を絞る PR を先に入れる。** operator の `ownNamespaceOnly` や `rbac.createClusterRoles` に加え、
-  Alloy の RBAC も変える。変更が大きく、絞った状態で監視が動くかは未検証。
-- **C: operator を使わない構成に移してから進む。** 監視の入れ直しになる。
+#### 鍵の作成
 
 秘密鍵の作成と保管はオーナー。**Claude Code の `!` からは実行しない。** **Pi** の自分の端末で:
 
