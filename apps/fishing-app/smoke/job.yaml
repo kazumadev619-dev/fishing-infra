@@ -47,11 +47,14 @@ spec:
               const base = 'https://fishing.kazuma-lab.com';
               const get = (p) => fetch(base + p, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
               const checks = {
-                healthz: async () => (await (await get('/healthz')).json()).status === 'ok',
+                healthz: async () => {
+                  const r = await get('/healthz');
+                  return r.ok && (await r.json()).status === 'ok';
+                },
                 login: async () => (await get('/login')).status < 400,
                 readyz: async () => {
                   const r = await get('/readyz');
-                  return r.ok && (await r.json()).database === 'ok';
+                  return r.ok && (await r.json()).checks?.database === 'ok';
                 },
                 'unauthenticated /api/ports is 401': async () => (await get('/api/ports')).status === 401,
                 'google callbackUrl': async () => {
@@ -63,8 +66,9 @@ spec:
                 let failed = 0;
                 for (const [name, check] of Object.entries(checks)) {
                   let ok = false;
-                  try { ok = await check(); } catch (e) { ok = false; }
-                  console.log(`${ok ? 'OK' : 'NG'}: ${name}`);
+                  let why = '';
+                  try { ok = await check(); } catch (e) { why = ` (${e.code ?? e.name})`; }
+                  console.log(`${ok ? 'OK' : 'NG'}: ${name}${why}`);
                   if (!ok) failed++;
                 }
                 process.exit(failed ? 1 : 0);

@@ -29,7 +29,10 @@ FishingConditionsApp の `k8s/` を Flux の形に移したもの。Flux の Kus
 
 - 同じ digest にそろえる（`fishing-app` は `pre-rollout/`、`app/`、`smoke/` の3か所。`fishing-app-migrator` は `pre-rollout/` だけ）。
 - 差し替えたら、`smoke/job.yaml` の `fishing-infra/app-files-sha256` も書き換える（下の「Pod を入れ替える注釈」）。
-- 差し替えは手でもよいが、`Update images` の workflow が署名付きのタグを見つけて PR を作る。
+- **初回の差し替えは、この PR に手で反映する。** `Update images` の workflow は、main の `apps/fishing-app/` だけを見るので、
+  この PR がマージされる前は使えない。#32 と #26 を先に main に入れ、#555 のあとに、署名付きの digest、`secret.enc.yaml`、
+  `secret-lastmodified`、`app-files-sha256` をこの PR に反映して、`verify` を緑にしてからマージする。
+  マージのあとの、タグを上げる PR は `Update images` が作る（`app-files-sha256` も計算し直す）。
 
 ## Secret（オーナーが Mac で作る）
 
@@ -76,7 +79,7 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 
 `secret-lastmodified` は `unset` のまま置いてある（Secret が無いので）。`verify` が Secret と注釈の一致を確かめる。
 `app-files-sha256` は今の `app/` の値を入れてある。#32 が main に入ると、`verify` が `app/` の今の sha256 との一致を確かめる
-（**#32 を先にマージする**。`scripts/ci` は main から読まれるため、それまでは確かめられない）。`Update images` も、
+（**#32 を先にマージする**。`scripts/ci` は main から読まれるため、それまでは確かめられない）。マージしたあとは、`Update images` も
 `app/` の digest を書き換えるときに、この注釈を計算し直す。手で `app/` を変えたときは、上のコマンドで書き換える。
 
 ## 適用の手順（すべてオーナーの承認のあと、オーナーが実行する）
@@ -86,7 +89,7 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 ### 適用の前にそろえるもの
 
 - #14 の手順 1〜6（段0。Flux と `sops-age`）が済んでいる。#23（`clusters/pi/`）が main にある。
-- FishingConditionsApp#555 が済み、署名付きのタグと digest に**差し替えた**PR が main に入っている。
+- FishingConditionsApp#555 が済み、署名付きのタグと digest に**差し替えた**この PR が、`verify` が緑のまま main に入っている。
   このタグは、アプリのコードが今の本番と同じもの（#12 の 7 の手順 3）。
 - #26（`docs/fishing-api-secrets.md`。下の「Secret を照らす」が `get` 関数を使う）が main にある。
 - `flux` コマンドが Pi にある（版は Flux に合わせる。下の `flux diff`、`flux resume`、`flux suspend` で使う）。
@@ -132,6 +135,8 @@ flux diff kustomization fishing-app-smoke --path apps/fishing-app/smoke
 
 - 見込む差分: Job は新規（`fishing-app-db-migrate`、`fishing-app-smoke`）、Deployment は Pod テンプレートの注釈とイメージの digest、
   ConfigMap は同じ内容なら同じハッシュ付きの名前（`fishing-app-config-<ハッシュ>`）。
+- 現行の `k8s/` との差: 段1の Job の `tmp` の `emptyDir` に `sizeLimit: 64Mi` を付けた（`app/deployment.yaml` と同じ方針）。
+  db-check と db-migrate は1つの Job にまとめた。
 - 消える差分: 移行の前の `deploy.yml` が `kustomize edit add annotation` で全リソースと Pod テンプレートに付けた
   `secret-checksum` の注釈と、`app.kubernetes.io/managed-by: kustomize` のラベル。Flux が引き継ぐと外れる。
   Pod テンプレートの注釈が変わるので、初回は rollout が起きる（`fishing-infra/secret-lastmodified` が代わりを務める）。
@@ -160,6 +165,14 @@ while read -r k v; do printf '%s %s\n' "$k" "$(printf '%s' "$v" | base64 -d | sh
 
 ### 4. 段0から順に suspend を外す（Pi）
 
+suspend を外す直前に、次を確かめる。
+
+- 3つの `kustomization.yaml` のタグが、アプリのコードが今の本番と同じ署名付きのもの（#12 の 7 の手順 3）であること。
+  今の本番のイメージの digest と、`kustomization.yaml` の digest のコミットの対応を、
+  `kubectl -n fishing get deploy fishing-app -o jsonpath='{.spec.template.spec.containers[0].image}'` で見て、
+  FishingConditionsApp の `deploy.yml` の実行とコミットを GitHub の画面で見比べる。
+- クラスタの Secret が、リポジトリの Secret と同じであること（上の「Secret を照らす」）。
+
 **前の段の確認が通ってから次に進む。** `flux resume kustomization` は、suspend を外して新しい reconcile が
 Ready になるまで待つ（古い Ready では抜けない）。失敗したら `--timeout` で止まる。別の端末で
 `kubectl -n flux-system get kustomization <名前> -w` を見る。
@@ -178,9 +191,10 @@ kubectl -n fishing rollout status deploy/fishing-app
 flux resume kustomization fishing-app-smoke --timeout=7m
 kubectl -n fishing logs job/fishing-app-smoke
 kubectl -n flux-system get events --field-selector type=Warning
+flux get kustomizations   # 4件とも READY True、SUSPENDED False
 ```
 
-段1の Job は、`kubectl get pods -l job-name=fishing-app-db-migrate` で、どのコンテナで止まったかを見る。
+段1の Job は、`kubectl -n fishing get pods -l job-name=fishing-app-db-migrate` で、どのコンテナで止まったかを見る。
 `backoffLimit: 0` で失敗した Job は、同じ定義のままなら作り直されない。同じタグで流し直すときは、ログを読んでから
 `kubectl -n fishing delete job fishing-app-db-migrate`（Flux が作り直す）。
 
@@ -215,7 +229,7 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
   そのうえで、FishingConditionsApp の `deploy.yml` の deploy ジョブを戻す。このため、資格情報と FishingConditionsApp の `k8s/` は、
   タグを上げる PR が1回通るまで消さない（#16 の手順）。
 - **`kubectl delete kustomization` と `flux delete kustomization` は使わない。** `prune: true` の段（1〜3）は、適用したもの
-  （本番の Deployment など）も消える。
+  （本番の Deployment など）も消えるおそれがある（`deletionPolicy: Orphan` を付けたが、動きは未確認）。
 - 段1〜3を一度も外していなければ、`kubectl delete -f clusters/pi/fishing-app-flux.yaml` で適用の前に戻る。
 - 段2の Kustomization を誤って削除すると、Role に delete が無いので削除が終わらない（Deployment などは動いたまま）。
   finalizer を外して、定義を適用し直す。4件とも `suspend: true` に戻るので、段0から外し直す。
@@ -229,7 +243,8 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
 - Secret だけを直した PR は、注釈が変わるので Pod が入れ替わり、db-check が流れ直す。段0は段1より先に、固定名の Secret を書き換える。
   段1が失敗しても Secret は新しい値のままで、旧い Pod が再起動すると新しい値を読む。失敗したら、すぐに PR を revert する。
 
-## 未確認の改善案
+## 未確認の動き
 
-段1〜3 の Kustomization に `deletionPolicy: Orphan` を付けると、誤って削除しても本番のリソースが消えず、
-上の finalizer を外す手順も要らなくなる見込み。Flux v2.10 での動きは未確認なので、入れていない。
+段1〜3 には `deletionPolicy: Orphan` を付けてある（Flux v2.10.1 の CRD で、この値が定義されていることは確かめた）。
+誤って Kustomization を削除しても、適用したものが消えず、finalizer が固着しない見込み。**実際の動きは未確認**なので、
+上の finalizer を外す手順は残してある。段0は `prune: false` で、既定の `MirrorPrune` が Orphan と同じ動きになるので付けない。

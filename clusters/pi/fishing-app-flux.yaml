@@ -46,6 +46,8 @@ spec:
   timeout: 16m
   wait: true
   prune: true
+  # Kustomization を誤って削除しても、適用したものを消さない（finalizer が固着しない見込み。README）
+  deletionPolicy: Orphan
   suspend: true
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -70,6 +72,8 @@ spec:
   # Role に Job 以外の delete は無い。定義から外すと PruneFailed になり、消し忘れに気づける。
   # 削除はオーナーが Pi で行う（Kustomization を削除したときの戻し方は apps/fishing-app/README.md）
   prune: true
+  # Kustomization を誤って削除しても、適用したものを消さない（finalizer が固着しない見込み。README）
+  deletionPolicy: Orphan
   suspend: true
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -92,4 +96,6 @@ spec:
   timeout: 6m
   wait: true
   prune: true
+  # Kustomization を誤って削除しても、適用したものを消さない（finalizer が固着しない見込み。README）
+  deletionPolicy: Orphan
   suspend: true
