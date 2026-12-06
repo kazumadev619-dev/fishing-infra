@@ -43,18 +43,32 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
    variable `APP_CLIENT_ID` を登録する。
 4. リポジトリの variable `IMAGE_UPDATE_ENABLED` を `true` にする:
    `gh variable set IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra --body true`
-5. **ルールセット**（Settings → Rules → Rulesets、対象は default branch、Active）:
-   - Require a pull request before merging: 承認 1、Require review from Code Owners、
-     Dismiss stale approvals
-   - Require status checks: `verify` と `test`（GitHub Actions）
-   - Block force pushes、Restrict deletions
-   - Bypass list: Repository admin を「For pull requests only」
-6. **マージをオーナーだけにする**: 5 とは別のルールセットを default branch に作り、ルールは
-   Restrict updates だけ、Bypass list は Repository admin の「For pull requests only」にする。
-   別にするのは、このルールのためのバイパスを 5 の一覧と分けて管理するため。オーナーは毎回バイパスして
-   マージすることになるので、マージの前に `verify` と `test` が緑かを自分で見る。
-   公式ドキュメント上はこのルールを public の個人リポジトリで使えるが、画面での動き
-   （バイパスのチェックが 5 のルールもまとめて外すか）は確かめていない。
+5. **ルールセットを2つ作る**（Settings → Rules → Rulesets、対象は default branch、Active）。
+   バイパスはルールセット単位なので、分けておくとオーナーのマージでも (a) は効く。
+   - (a) `main-required-checks`: ルールは Require status checks to pass だけ。`verify` と `test` を足し、
+     どちらも出どころ（source）を GitHub Actions にする（ほかの App や API が付けた同じ名前の結果を受け付けない）。
+     **Bypass list は空**。
+   - (b) `main-require-pr`: Require a pull request before merging（承認 1、Require review from Code Owners、
+     Dismiss stale approvals）、Block force pushes、Restrict deletions。
+     Bypass list は Repository admin を「For pull requests only」。自分の PR は承認できないので、
+     オーナーはここをバイパスしてマージする。
+
+   #19 をマージしてから作る。main に `verify.yml` が無いうちに (a) を有効にすると、ほかの PR はチェックが走らず止まる。
+   マージの前から開いている PR にチェックが出ていなければ、ブランチを更新（push）する。
+
+   (a) はバイパスが無いので、チェックが通らないと直す PR も止まる。`verify` は main の `scripts/ci` を使うため、
+   main の検証コードや `install-tools.sh` が壊れると、直す PR の `verify` も落ちる。次の順で戻す:
+   1. 原因が main 側にあり、PR の中では直せないことをログで確かめる。
+   2. (a) を Disabled にする（Repository admin は設定を変えられる）。
+   3. 直す PR だけをマージする。`test` と差分は自分で確かめる。
+   4. (a) を Active に戻し、次の PR で `verify` と `test` が走ることを確かめる。
+
+   ジョブ名を変えるときも同じで、(a) の必須のチェックの名前を合わせて直す。
+6. **マージをオーナーだけにする**: ルールセット `main-update-admin-only` は設定済みなので、作らずに中身を確かめる。
+   ルールは Restrict updates だけ、Bypass list は Repository admin で、モードは `exempt`
+   （このルールセットは管理者に適用されず、バイパスの操作も要らない）。`exempt` はこのルールセットの中だけに効き、
+   5 の (a) と (b) は外れない。管理者以外（手順1の App を含む）は main を更新できない。
+   どのルールセットの Bypass list にも App を足さない。
 7. Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」は
    無効のままにする。
 
@@ -63,6 +77,10 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 ```bash
 gh api repos/kazumadev619-dev/fishing-infra/environments/image-update/deployment-branch-policies -q '.branch_policies[].name'
 gh api repos/kazumadev619-dev/fishing-infra/rules/branches/main -q '.[].type'
+for id in $(gh api repos/kazumadev619-dev/fishing-infra/rulesets -q '.[].id'); do
+  gh api "repos/kazumadev619-dev/fishing-infra/rulesets/$id" \
+    -q '{name, enforcement, include: .conditions.ref_name.include, bypass_actors, rules}'
+done
 gh api repos/kazumadev619-dev/fishing-infra/actions/permissions/workflow -q .can_approve_pull_request_reviews  # false
 gh workflow run update-images.yml -R kazumadev619-dev/fishing-infra
 sleep 10   # 新しい run が一覧に出るまで待つ
@@ -70,8 +88,19 @@ id=$(gh run list -R kazumadev619-dev/fishing-infra --workflow update-images.yml 
 gh run watch "$id" -R kazumadev619-dev/fishing-infra --exit-status
 ```
 
+ルールセットは次のとおりになる（`actor_id` 5 は Repository admin、`integration_id` 15368 は GitHub Actions）。
+
+| name | rules の type | bypass_actors |
+|---|---|---|
+| `main-required-checks` | `required_status_checks`（`verify` と `test`、どちらも `integration_id` 15368） | 空 |
+| `main-require-pr` | `pull_request`、`non_fast_forward`、`deletion` | `actor_id` 5、`bypass_mode` は `pull_request` |
+| `main-update-admin-only` | `update` | `actor_id` 5、`bypass_mode` は `exempt` |
+
+画面では、オーナーの PR で (b) をバイパスでき、`verify` か `test` が緑でなければマージできないことを確かめる。
+
 `apps/` にアプリが無いうちは、PR を作らずに成功する。App で PR を作れることは、
 最初の署名付きタグが出たときに確かめる。
 
-戻し方: `gh variable delete IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra` で更新を止める。ルールセットは Disabled にする。
+戻し方: `gh variable delete IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra` で更新を止める。5 の2つのルールセットは Disabled にする。
+6 の `main-update-admin-only` は、この PR の前からあるので残す。
 鍵が漏れた疑いがあれば、App の画面で鍵を消し、インストールを外す。
