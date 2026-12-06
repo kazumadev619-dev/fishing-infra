@@ -1,0 +1,125 @@
+# Grafana Cloud のルールグループ fishing-infra（2026-12-05 に書き出した状態）
+# ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage のデータソース UID に置き換えて使う。
+# 取り込み方と各ルールの説明は README.md。
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: fishing-infra
+      folder: fishing
+      interval: 1m
+      rules:
+        - uid: fishing-pi-no-data
+          title: Pi か Alloy からのメトリクスが3分届かない
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_PROMETHEUS}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_PROMETHEUS}"
+                editorMode: code
+                expr: absent_over_time(node_memory_MemAvailable_bytes{cluster="fishing-pi"}[3m])
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            action: サイトが開けるかを確かめ、開けなければ Pi の電源とネットワークを、開ければ kubectl -n monitoring get pods で Alloy の Pod を確かめてください
+            impact: Pi が止まっていれば、サイトも開けません。Alloy だけが止まっている場合は、サイトは動いていますが、ほかのアラートが鳴らなくなります
+            summary: Pi か Alloy からのメトリクスが3分間届いていません（cluster=fishing-pi）
+          labels:
+            service: fishing
+            severity: critical
+          isPaused: false
+        - uid: fishing-cloud-usage-80
+          title: Grafana Cloud の使用量が無料枠の 80% 超え
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 3600
+                to: 0
+              datasourceUid: "${DS_USAGE}"
+              model:
+                datasource:
+                    type: prometheus
+                    uid: "${DS_USAGE}"
+                editorMode: code
+                expr: label_replace(max(grafanacloud_instance_billable_usage) / 10000, "kind", "metrics", "", "") or label_replace(sum(grafanacloud_org_logs_usage) / sum(grafanacloud_org_logs_included_usage), "kind", "logs", "", "") or label_replace(sum(grafanacloud_org_traces_usage) / sum(grafanacloud_org_traces_included_usage), "kind", "traces", "", "")
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 3600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0.8
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            action: Grafana Cloud の Billing/Usage ダッシュボードで、何が増えたかを確かめてください
+            description: metrics はアクティブな系列（無料枠 1万本）、logs と traces は今月の取り込み量（無料枠 50GB）で数えています。
+            impact: サイトには影響しません。無料枠を超えると、データが捨てられて監視が見えなくなるか、課金が発生します
+            summary: Grafana Cloud の {{ $labels.kind }} の使用量が、無料枠の {{ humanizePercentage $values.A.Value }} になりました
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false
