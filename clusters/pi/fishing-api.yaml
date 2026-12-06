@@ -27,7 +27,9 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
-  # 更新は fishing-api の分だけ（基盤の redis-ingress を書き換えさせない）。create は resourceNames が効かない
+  # 更新は fishing-api の分だけ（基盤の redis-ingress を書き換えさせない）。
+  # Flux は server-side apply（patch）で適用するので、別の名前は作れない。create は初回の作成に要る
+  # （create は resourceNames が効かないので、素の作成は絞れない）
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "list", "watch", "create"]

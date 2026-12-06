@@ -1,9 +1,9 @@
 # path_regex はこのファイルのあるディレクトリからの相対パスにマッチする
 creation_rules:
-  # ファイル名（パスの最後）に secret を含むものだけに当てる。ディレクトリ名では当てない
-  # （apps/*/secrets/kustomization.yaml を暗号化すると kustomize が読めない）。
-  # apps/ 用のルール（クラスタの鍵）は、このルールより前に足す（clusters/pi/README.md）
-  - path_regex: secret[^/]*\.ya?ml$
+  # manifests/ の下で、ファイル名（パスの最後）に secret を含むものだけに当てる。
+  # apps/ の下のファイルはこのルールに落とさない。apps/ 用のルール（クラスタの鍵）が無い間や、
+  # 名前が合わないときは、sops がエラーになる（clusters/pi/README.md の手順 5）
+  - path_regex: ^manifests/.*secret[^/]*\.ya?ml$
     encrypted_regex: ^(data|stringData)$
     age: >-
       age1wwpnls59pm7a542w3s4le2sgrcqpvtxtchxumdl4qhwph4xu25wqpqjxpn,
