@@ -1,0 +1,11 @@
+# public なので資格情報なしで https で読む
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: fishing-infra
+  namespace: flux-system
+spec:
+  url: https://github.com/kazumadev619-dev/fishing-infra
+  ref:
+    branch: main
+  interval: 1m

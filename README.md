@@ -5,7 +5,8 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 
 ## 所有の境界
 
-`manifests/`（共有の基盤と監視の収集）はこのリポジトリが所有する。アプリリポジトリは自分の
+`manifests/`（共有の基盤、cloudflared、監視の収集）と、Flux の定義とアプリごとの権限（[`clusters/pi/`](clusters/pi/README.md)）は
+このリポジトリが所有する。アプリリポジトリは自分の
 Deployment / Service / Ingress / ConfigMap / Secret / Job のみを持つ。
 Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）。
 
@@ -61,7 +62,11 @@ Secret は `fishing-app-secret` だけで、いまの CI の Role では新規�
 
 ## シークレット運用
 
+- recipients は 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つ。`apps/` の Secret だけは 開発者鍵 / recovery 鍵 / クラスタ鍵 にする（CI 鍵は入れない）。
+  `.sops.yaml` のルールはクラスタ鍵を作ったあとに足す（[`clusters/pi/`](clusters/pi/README.md) の手順 5）。
+- クラスタの Secret とクラスタ鍵は、Flux、k3s の部品、監視の基盤を信頼する前提で置く（理由と代替案は同じ手順 5）。
 - 編集は `sops edit <file>` の in-place で行い、平文ファイルを作らない。
+- recipient を増減したら `sops updatekeys <file>` で既存暗号文を更新する。
 - 鍵が漏洩したら、現在値だけでなく **git 履歴上の全バージョンの値**をローテーションする。
 
 ## 疎通確認済みの経路（2026-08-13）

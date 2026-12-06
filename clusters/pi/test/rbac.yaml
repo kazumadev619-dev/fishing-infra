@@ -1,0 +1,32 @@
+# 復号となりすましの確認にだけ使う。確かめたら消す（../README.md）
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flux-test
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flux-flux-test
+  namespace: fishing
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["flux-test"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-flux-test
+  namespace: fishing
+subjects:
+  - kind: ServiceAccount
+    name: flux-test
+    namespace: flux-system
+roleRef:
+  kind: Role
+  name: flux-flux-test
+  apiGroup: rbac.authorization.k8s.io

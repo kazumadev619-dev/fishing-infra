@@ -1,4 +1,4 @@
-# Grafana Cloud のルールグループ fishing-service（2026-12-05 に書き出した状態）
+# Grafana Cloud のルールグループ fishing-service（2026-12-05 に書き出し、#14 で直した）
 # ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage のデータソース UID に置き換えて使う。
 # 取り込み方は README.md。
 apiVersion: 1
@@ -80,7 +80,7 @@ groups:
                     type: prometheus
                     uid: "${DS_PROMETHEUS}"
                 editorMode: code
-                expr: max(kube_deployment_status_replicas_available{cluster="fishing-pi",namespace="fishing",deployment="cloudflared"})
+                expr: max(kube_deployment_status_replicas_available{cluster="fishing-pi",namespace="cloudflared",deployment="cloudflared"})
                 instant: true
                 intervalMs: 1000
                 maxDataPoints: 43200
@@ -113,13 +113,13 @@ groups:
                 maxDataPoints: 43200
                 refId: C
                 type: threshold
-          noDataState: OK
+          noDataState: Alerting
           execErrState: Error
           for: 2m
           annotations:
-            action: Pi で kubectl -n fishing get pods と kubectl -n fishing logs deploy/cloudflared を確かめてください
+            action: Pi で kubectl -n cloudflared get pods と kubectl -n cloudflared logs deploy/cloudflared を確かめてください
             impact: アプリが動いていても、インターネットからサイトに届きません
-            summary: Cloudflare のトンネル（cloudflared）の動いている Pod が 0 台になりました
+            summary: Cloudflare のトンネル（cloudflared）の動いている Pod が 0 台になりました（データが無い場合も含む）
           labels:
             service: fishing
             severity: critical
@@ -196,7 +196,7 @@ groups:
                     type: prometheus
                     uid: "${DS_PROMETHEUS}"
                 editorMode: code
-                expr: sum by (pod, container) (increase(kube_pod_container_status_restarts_total{cluster="fishing-pi",namespace="fishing"}[15m]))
+                expr: sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{cluster="fishing-pi",namespace=~"fishing|cloudflared|flux-system"}[15m]))
                 instant: true
                 intervalMs: 1000
                 maxDataPoints: 43200
@@ -232,9 +232,9 @@ groups:
           noDataState: OK
           execErrState: Error
           annotations:
-            action: kubectl -n fishing describe pod {{ $labels.pod }} で、再起動の理由（OOMKilled など）を確かめてください
-            impact: 再起動のあいだ、サイトが一時的に開けなかったり、エラーになったりします
-            summary: '{{ $labels.pod }} の {{ $labels.container }} が、15分間に3回以上再起動しました'
+            action: kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }} で、再起動の理由（OOMKilled など）を確かめてください
+            impact: fishing と cloudflared では、再起動のあいだサイトが一時的に開けなかったり、エラーになったりします。flux-system では、main の変更が適用されなくなります
+            summary: '{{ $labels.namespace }}/{{ $labels.pod }} の {{ $labels.container }} が、15分間に3回以上再起動しました'
           labels:
             service: fishing
             severity: warning
@@ -253,7 +253,7 @@ groups:
                     type: prometheus
                     uid: "${DS_PROMETHEUS}"
                 editorMode: code
-                expr: max by (pod, container) (container_memory_working_set_bytes{cluster="fishing-pi",namespace="fishing",container!=""}) / max by (pod, container) (kube_pod_container_resource_limits{cluster="fishing-pi",namespace="fishing",resource="memory"})
+                expr: max by (namespace, pod, container) (container_memory_working_set_bytes{cluster="fishing-pi",namespace=~"fishing|cloudflared|flux-system",container!=""}) / max by (namespace, pod, container) (kube_pod_container_resource_limits{cluster="fishing-pi",namespace=~"fishing|cloudflared|flux-system",resource="memory"})
                 instant: true
                 intervalMs: 1000
                 maxDataPoints: 43200
@@ -291,8 +291,8 @@ groups:
           for: 10m
           annotations:
             action: ダッシュボード「Fishing 傾向監視（インフラ）」のメモリの推移を確かめ、上限を上げるか原因を調べてください
-            impact: 上限を超えると Pod が強制的に止められ（OOMKilled）、サイトが一時的に開けなくなります
-            summary: '{{ $labels.pod }} の {{ $labels.container }} のメモリが、上限の {{ humanizePercentage $values.A.Value }} になっています'
+            impact: 上限を超えると Pod が強制的に止められ（OOMKilled）、サイトが一時的に開けなくなるか（fishing、cloudflared）、main の変更の適用が遅れます（flux-system）
+            summary: '{{ $labels.namespace }}/{{ $labels.pod }} の {{ $labels.container }} のメモリが、上限の {{ humanizePercentage $values.A.Value }} になっています'
           labels:
             service: fishing
             severity: warning

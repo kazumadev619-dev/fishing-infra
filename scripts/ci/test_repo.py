@@ -66,7 +66,7 @@ class ImportAlerts(unittest.TestCase):
         (tmp / "curl").chmod(0o755)
         env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "LOG": str(tmp),
                "FOLDERS": json.dumps(folders), "GRAFANA_URL": "https://grafana.invalid",
-               "DS_PROMETHEUS": "prom-uid", "DS_USAGE": "usage-uid"}
+               "DS_PROMETHEUS": "prom-uid", "DS_USAGE": "usage-uid", "DS_LOKI": "loki-uid"}
         done = subprocess.run(["bash", str(ROOT / "scripts/import-grafana-alerts.sh")], env=env,
                               input="dummy-token\n", capture_output=True, text=True)
         args = (tmp / "args").read_text()
@@ -86,7 +86,7 @@ class ImportAlerts(unittest.TestCase):
         self.assertEqual({g["folderUid"] for g in groups}, {"folder-uid"})
         self.assertTrue(all(r["for"] for g in groups for r in g["rules"]))
         self.assertEqual({d["datasourceUid"] for g in groups for r in g["rules"] for d in r["data"]},
-                         {"prom-uid", "usage-uid", "__expr__"})
+                         {"prom-uid", "usage-uid", "loki-uid", "__expr__"})
         self.assertNotIn("${DS_", bodies)
         self.assertEqual([line.split()[-1] for line in args.splitlines() if "-X PUT" in line],
                          [f"https://grafana.invalid/api/v1/provisioning/folder/folder-uid/rule-groups/{g['title']}"
@@ -101,7 +101,7 @@ class ImportAlerts(unittest.TestCase):
 
 
 # メトリクスが無いこと自体が異常のルール。ほかは No data を OK にする
-ALERTING_ON_NO_DATA = {"fishing-redis-down"}
+ALERTING_ON_NO_DATA = {"fishing-redis-down", "fishing-tunnel-down"}
 
 
 class AlertRules(unittest.TestCase):

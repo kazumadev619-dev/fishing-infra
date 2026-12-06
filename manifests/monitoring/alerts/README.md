@@ -2,6 +2,9 @@
 
 Grafana Cloud（スタック `orangesushi3092`）に 2026-12-05 時点で入っていたアラート定義を書き出したもの。
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
+
+そのあと #14 で、cloudflared の namespace の移動と Flux の導入に合わせて定義を直した。**この変更は Grafana にまだ入れていない。** 入れたらこの段落を消す。
+
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
 ## ルールの限界
@@ -9,6 +12,8 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 - No data が `OK` のルールは、メトリクス自体が無くなると鳴らない。Pi か Alloy 全体の停止は `fishing-pi-no-data` が拾う。
 - `fishing-redis-down` は、Redis の Pod が無くなってサイドカーの redis_exporter も止まった場合に鳴るよう、No data を `Alerting` にしている。
   そのため、Pi や Alloy の停止などで `redis_up` が届かないだけでも鳴る。
+- `fishing-tunnel-down` も、namespace の指定漏れや Deployment の削除に気づけるように No data を `Alerting` にしている。Pi や Alloy の停止でも鳴る。
+- `fishing-flux-warning` は Flux の導入前は鳴らない。Warning が出続けないと10分で解決になる。
 - ADR-005 は「データが5分届かない」だが、今の設定は 3分。
 - 新しくできた系列の最初の値は `rate` / `increase` では 0 になるため、`fishing-app` の式は
   `(m unless m offset <窓>) or increase(m[<窓>])` の形で数える。窓を過ぎると 0 に戻るので、待ちは 1分にしている。
@@ -60,14 +65,25 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 
 ### 4. ルール
 
+`fishing-flux-warning` が使う Loki のラベル（`level`、`reason`、`name`）は、Grafana Cloud の上ではまだ確かめていない。
+No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で確かめる。
+ふだんは Warning のイベントが無いことがあるので、`level` で絞らずに見る。時間の範囲は、行が出るまで広げる。
+通常イベント（Normal）の `level` は Alloy が `Info` に書き換える。Warning はそのまま `Warning` で入る。
+
+- `{cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}` の行を開き、`namespace`、`level`、`reason`、`name` がある。
+- `sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}[1h]))`
+  の結果の系列に、`reason` と `name` が付く。
+
+違っていれば、式を直してから取り込む。
+
 1. 画面でフォルダ `fishing` を作る。
 2. データソース UID を確かめる（Connections → Data sources で開き、URL の末尾）。
-   Prometheus は `grafanacloud-prom`、使用量は `grafanacloud-usage` のデータソース。
+   Prometheus は `grafanacloud-prom`、Loki は `grafanacloud-…-logs`、使用量は `grafanacloud-usage` のデータソース。
 3. Alerting のルールを書き込める Service account token を作る。
 4. 自分のターミナルで次を実行し、聞かれたら token を貼る。`ruby` と `jq` が要る。
 
 ```bash
-DS_PROMETHEUS=<UID> DS_USAGE=<UID> ./scripts/import-grafana-alerts.sh   # 別のスタックなら GRAFANA_URL も
+DS_PROMETHEUS=<UID> DS_USAGE=<UID> DS_LOKI=<UID> ./scripts/import-grafana-alerts.sh   # 別のスタックなら GRAFANA_URL も
 ```
 
 - `PUT` はルールグループを丸ごと置き換える。画面で足したルールがあると消えるので、先に書き出して比べる。

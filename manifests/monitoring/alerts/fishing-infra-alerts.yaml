@@ -1,5 +1,5 @@
-# Grafana Cloud のルールグループ fishing-infra（2026-12-05 に書き出した状態）
-# ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage のデータソース UID に置き換えて使う。
+# Grafana Cloud のルールグループ fishing-infra（2026-12-05 に書き出し、#14 で直した）
+# ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage、${DS_LOKI} は Loki のデータソース UID に置き換えて使う。
 # 取り込み方は README.md。
 apiVersion: 1
 groups:
@@ -119,6 +119,64 @@ groups:
             description: metrics はアクティブな系列（無料枠 1万本）、logs と traces は今月の取り込み量（無料枠 50GB）で数えています。
             impact: サイトには影響しません。無料枠を超えると、データが捨てられて監視が見えなくなるか、課金が発生します
             summary: Grafana Cloud の {{ $labels.kind }} の使用量が、無料枠の {{ humanizePercentage $values.A.Value }} になりました
+          labels:
+            service: fishing
+            severity: warning
+          isPaused: false
+        - uid: fishing-flux-warning
+          title: Flux で Warning が出ている
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "${DS_LOKI}"
+              model:
+                datasource:
+                    type: loki
+                    uid: "${DS_LOKI}"
+                editorMode: code
+                expr: sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler",namespace="flux-system",level="Warning"}[10m]))
+                queryType: instant
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            action: Pi で kubectl -n flux-system get gitrepositories,kustomizations と kubectl -n flux-system get events --field-selector type=Warning を確かめてください
+            impact: サイトは動き続けますが、main の変更がクラスタに適用されていない可能性があります
+            summary: 'flux-system の {{ $labels.name }} で Warning（{{ $labels.reason }}）が出ています'
           labels:
             service: fishing
             severity: warning

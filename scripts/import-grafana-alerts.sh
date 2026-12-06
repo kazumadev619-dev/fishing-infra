@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # manifests/monitoring/alerts/*.yaml のルールを Grafana の Alerting provisioning API で入れる。
 # 自分のターミナルで実行する。ruby と jq が要る。前提は manifests/monitoring/alerts/README.md。
-#   DS_PROMETHEUS=<UID> DS_USAGE=<UID> ./scripts/import-grafana-alerts.sh
+#   DS_PROMETHEUS=<UID> DS_USAGE=<UID> DS_LOKI=<UID> ./scripts/import-grafana-alerts.sh
 # PUT はルールグループを丸ごと置き換える。
 set -euo pipefail
 
-: "${DS_PROMETHEUS:?Prometheus のデータソース UID}" "${DS_USAGE:?使用量のデータソース UID}"
+: "${DS_PROMETHEUS:?Prometheus のデータソース UID}" "${DS_USAGE:?使用量のデータソース UID}" "${DS_LOKI:?Loki のデータソース UID}"
 GRAFANA_URL=${GRAFANA_URL:-https://orangesushi3092.grafana.net}
 
 cd "$(dirname "$0")/../manifests/monitoring/alerts"
@@ -24,7 +24,7 @@ FOLDER_UID=$(auth | curl -fsS -H @- "$GRAFANA_URL/api/folders" | jq -r '.[] | se
 for file in fishing-*-alerts.yaml; do
   json="$tmp/${file%-alerts.yaml}.json"
   # shellcheck disable=SC2016 # $stdin は ruby の変数
-  sed -e "s/\${DS_PROMETHEUS}/$DS_PROMETHEUS/g" -e "s/\${DS_USAGE}/$DS_USAGE/g" "$file" |
+  sed -e "s/\${DS_PROMETHEUS}/$DS_PROMETHEUS/g" -e "s/\${DS_USAGE}/$DS_USAGE/g" -e "s/\${DS_LOKI}/$DS_LOKI/g" "$file" |
     ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' |
     jq --arg f "$FOLDER_UID" '.groups[0] | .name as $n
       | (.interval | capture("^(?<v>[0-9]+)(?<u>[smh])$")) as $i

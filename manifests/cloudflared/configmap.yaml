@@ -2,7 +2,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: cloudflared-config
-  namespace: fishing
+  namespace: cloudflared
 data:
   config.yaml: |
     tunnel: d1433113-8daa-4cd4-9828-abb1455d5b40

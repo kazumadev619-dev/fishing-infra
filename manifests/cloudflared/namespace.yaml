@@ -1,0 +1,12 @@
+# cloudflared を fishing と分ける（#12 の 2）。同じ namespace に Pod を作れる権限があると、
+# その namespace の Secret（トンネルの認証情報）を参照できるため。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudflared
+  labels:
+    app.kubernetes.io/managed-by: fishing-infra
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
