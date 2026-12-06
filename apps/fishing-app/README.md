@@ -87,6 +87,15 @@ CI で確かめる。未実装。`Update images` が `app/` の digest だけを
 - #14 の手順 1〜6（段0。Flux と `sops-age`）が済んでいる。#23（`clusters/pi/`）が main にある。
 - FishingConditionsApp#555 が済み、署名付きのタグと digest に**差し替えた**PR が main に入っている。
   このタグは、アプリのコードが今の本番と同じもの（#12 の 7 の手順 3）。
+- #26（`docs/fishing-api-secrets.md`。下の「Secret を照らす」が `get` 関数を使う）が main にある。
+- `flux` コマンドが Pi にある（版は Flux に合わせる。下の `flux diff`、`flux resume`、`flux suspend` で使う）。
+- `app/config.env` が、FishingConditionsApp の main の `k8s/config.env` と同じ値になっている（コメントと、`k8s/` を指す参照は除く）。
+  ConfigMap の名前のハッシュが今の本番と同じになることでも確かめられる（手元で `kustomize build apps/fishing-app/app` の名前を、
+  Pi の `kubectl -n fishing get deploy fishing-app -o jsonpath='{.spec.template.spec.containers[0].envFrom[0].configMapRef.name}'` と見比べる）。
+  FishingConditionsApp の config.env が変わったら、この PR の前に、ここへ移す。
+  ```bash
+  git -C <FishingConditionsApp の clone> show origin/main:k8s/config.env | diff - apps/fishing-app/app/config.env
+  ```
 - Secret の PR（上）が main に入っている。クラスタの `fishing-app-secret` と同じ値であることは、下の「Secret を照らす」で確かめる。
 - FishingConditionsApp の `deploy.yml` の deploy ジョブと、本番の Secret・ConfigMap の変更が止まっている。
   Go 側の migration と同時にスキーマを変えない（fishing-api の README の手順の注意）。
@@ -122,6 +131,9 @@ flux diff kustomization fishing-app-smoke --path apps/fishing-app/smoke
 
 - 見込む差分: Job は新規（`fishing-app-db-migrate`、`fishing-app-smoke`）、Deployment は Pod テンプレートの注釈とイメージの digest、
   ConfigMap は同じ内容なら同じハッシュ付きの名前（`fishing-app-config-<ハッシュ>`）。
+- 消える差分: 移行の前の `deploy.yml` が `kustomize edit add annotation` で全リソースと Pod テンプレートに付けた
+  `secret-checksum` の注釈と、`app.kubernetes.io/managed-by: kustomize` のラベル。Flux が引き継ぐと外れる。
+  Pod テンプレートの注釈が変わるので、初回は rollout が起きる（`fishing-infra/secret-lastmodified` が代わりを務める）。
 - `flux diff` は SOPS の値を伏せて比べる。**復号となりすましの権限が通ることの確認にはならない**（suspend を外したときに分かる）。
 
 ### 3. Secret を照らす（キー名と sha256 だけを出す）
@@ -131,40 +143,38 @@ Mac（`docs/fishing-api-secrets.md` の手順 0 の関数を読み込んだ `bas
 ```bash
 for k in $(sops -d --output-type json "$APP" | jq -r '.stringData // {} | keys[]'); do
   printf '%s %s\n' "$k" "$(get "$APP" "$k" | shasum -a 256 | cut -c1-64)"
-done | sort > /tmp/app-secret.repo.txt
+done | sort
 ```
 
 Pi:
 
 ```bash
 kubectl -n fishing get secret fishing-app-secret -o json | jq -r '.data | to_entries[] | "\(.key) \(.value)"' |
-while read -r k v; do printf '%s %s\n' "$k" "$(printf '%s' "$v" | base64 -d | sha256sum | cut -c1-64)"; done | sort > /tmp/app-secret.cluster.txt
+while read -r k v; do printf '%s %s\n' "$k" "$(printf '%s' "$v" | base64 -d | sha256sum | cut -c1-64)"; done | sort
 ```
 
-2つのファイルの内容（キー名と sha256 だけ）を見比べる。同じであること。違いが `INTERNAL_TOKEN_SECRET`（クラスタに無い）だけなら、
-意図した差（これが入るのは suspend を外したとき）。それ以外の違いがあれば進まない。確かめたら両方のファイルを消す。
+2つの出力（キー名と sha256 だけ）を画面で見比べる。同じであること。違いが `INTERNAL_TOKEN_SECRET`（クラスタに無い）だけなら、
+意図した差（これが入るのは suspend を外したとき）。それ以外の違いがあれば進まない。ファイルは作らない
+（`EMAIL_FROM` のように推測しやすい値は、sha256 から当てられるため）。
 
 ### 4. 段0から順に suspend を外す（Pi）
 
-**前の段の確認が通ってから次に進む。** `kubectl wait` は段が失敗しても `--timeout` まで待つので、
-別の端末で `kubectl -n flux-system get kustomization <名前> -w` を見る。
+**前の段の確認が通ってから次に進む。** `flux resume kustomization` は、suspend を外して新しい reconcile が
+Ready になるまで待つ（古い Ready では抜けない）。失敗したら `--timeout` で止まる。別の端末で
+`kubectl -n flux-system get kustomization <名前> -w` を見る。
 
 ```bash
 # 段0（Secret。値が入れ替わる）
-kubectl -n flux-system patch kustomization fishing-app-secrets --type merge -p '{"spec":{"suspend":false}}'
-kubectl -n flux-system wait kustomization/fishing-app-secrets --for=condition=Ready --timeout=3m
+flux resume kustomization fishing-app-secrets --timeout=3m
 # 段1（本番の DB に db-check と migrate が流れる）
-kubectl -n flux-system patch kustomization fishing-app-pre-rollout --type merge -p '{"spec":{"suspend":false}}'
-kubectl -n flux-system wait kustomization/fishing-app-pre-rollout --for=condition=Ready --timeout=17m
+flux resume kustomization fishing-app-pre-rollout --timeout=17m
 kubectl -n fishing logs job/fishing-app-db-migrate -c db-check
 kubectl -n fishing logs job/fishing-app-db-migrate -c db-migrate
 # 段2（rollout が起きる）
-kubectl -n flux-system patch kustomization fishing-app --type merge -p '{"spec":{"suspend":false}}'
-kubectl -n flux-system wait kustomization/fishing-app --for=condition=Ready --timeout=6m
+flux resume kustomization fishing-app --timeout=6m
 kubectl -n fishing rollout status deploy/fishing-app
 # 段3（スモークテスト）
-kubectl -n flux-system patch kustomization fishing-app-smoke --type merge -p '{"spec":{"suspend":false}}'
-kubectl -n flux-system wait kustomization/fishing-app-smoke --for=condition=Ready --timeout=7m
+flux resume kustomization fishing-app-smoke --timeout=7m
 kubectl -n fishing logs job/fishing-app-smoke
 kubectl -n flux-system get events --field-selector type=Warning
 ```
@@ -180,12 +190,12 @@ kubectl -n flux-system get events --field-selector type=Warning
 （`revisionHistoryLimit` の分の ReplicaSet が参照するものは残す。`rollout undo` の戻り先になる）。
 
 ```bash
-kubectl -n fishing get rs -l app.kubernetes.io/name=fishing-app -o json |
-  jq -r '.items[].spec.template.spec.containers[].envFrom[]?.configMapRef.name // empty' | sort -u > /tmp/cm-used.txt
-kubectl -n fishing get cm -o name | sed 's|configmap/||' | grep '^fishing-app-config-' | sort > /tmp/cm-all.txt
-comm -13 /tmp/cm-used.txt /tmp/cm-all.txt   # 消してよい候補。名前を目で確かめてから 1 つずつ消す
+comm -13 \
+  <(kubectl -n fishing get rs -l app.kubernetes.io/name=fishing-app -o json |
+      jq -r '.items[].spec.template.spec.containers[].envFrom[]?.configMapRef.name // empty' | sort -u) \
+  <(kubectl -n fishing get cm -o name | sed 's|configmap/||' | grep '^fishing-app-config-' | sort)
+# 上が消してよい候補。名前を目で確かめてから 1 つずつ消す
 # kubectl -n fishing delete configmap <名前>
-rm /tmp/cm-used.txt /tmp/cm-all.txt
 ```
 
 Role に ConfigMap の `delete` は無いので、Flux は消さない。オーナーの権限で消す。
@@ -197,7 +207,7 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
 
   ```bash
   for k in fishing-app-smoke fishing-app fishing-app-pre-rollout fishing-app-secrets; do
-    kubectl -n flux-system patch kustomization "$k" --type merge -p '{"spec":{"suspend":true}}'
+    flux suspend kustomization "$k"
   done
   ```
 
@@ -205,7 +215,7 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
   タグを上げる PR が1回通るまで消さない（#16 の手順）。
 - **`kubectl delete kustomization` と `flux delete kustomization` は使わない。** `prune: true` の段（1〜3）は、適用したもの
   （本番の Deployment など）も消える。
-- 3件を一度も外していなければ、`kubectl delete -f clusters/pi/fishing-app-flux.yaml` で適用の前に戻る。
+- 段1〜3を一度も外していなければ、`kubectl delete -f clusters/pi/fishing-app-flux.yaml` で適用の前に戻る。
 - 段2の Kustomization を誤って削除すると、Role に delete が無いので削除が終わらない（Deployment などは動いたまま）。
   finalizer を外して、定義を適用し直す。4件とも `suspend: true` に戻るので、段0から外し直す。
 
@@ -217,3 +227,8 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
 - マニフェストと Secret を戻すのは git の revert。**DB のスキーマは戻らない**（migration は1つ前のアプリでも動く形にする）。
 - Secret だけを直した PR は、注釈が変わるので Pod が入れ替わり、db-check が流れ直す。段0は段1より先に、固定名の Secret を書き換える。
   段1が失敗しても Secret は新しい値のままで、旧い Pod が再起動すると新しい値を読む。失敗したら、すぐに PR を revert する。
+
+## 未確認の改善案
+
+段1〜3 の Kustomization に `deletionPolicy: Orphan` を付けると、誤って削除しても本番のリソースが消えず、
+上の finalizer を外す手順も要らなくなる見込み。Flux v2.10 での動きは未確認なので、入れていない。
