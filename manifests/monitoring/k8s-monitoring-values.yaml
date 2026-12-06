@@ -102,5 +102,7 @@ applicationObservability:
 telemetryServices:
   kube-state-metrics:
     deploy: true
+    # Secret のメトリクス（kube_secret_*）は使っていないので、集めず、読む権限も持たせない（#14）
+    collectorsExclude: [secrets]
   node-exporter:
     deploy: true

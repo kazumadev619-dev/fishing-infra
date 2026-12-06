@@ -111,9 +111,9 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で確かめる。
 ふだんは Warning のイベントが無いことがあるので、`level` で絞らずに見る。時間の範囲は、行が出るまで広げる。
 
-1. `{cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}` の行を開き、`level`、`reason`、`name` がある。
-2. `sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}[1h]))`
-   の結果の系列に、`reason` と `name` が付く。
+- `{cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}` の行を開き、`namespace`、`level`、`reason`、`name` がある。
+- `sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}[1h]))`
+  の結果の系列に、`reason` と `name` が付く。
 
 違っていれば、式を直してから取り込む。
 
