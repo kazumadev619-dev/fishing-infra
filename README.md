@@ -6,7 +6,7 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 ## このリポジトリが所有するもの
 
 - namespace `fishing`（PodSecurity `restricted`）
-- cloudflared（Cloudflare Tunnel）
+- namespace `cloudflared`（PodSecurity `restricted`）と cloudflared（Cloudflare Tunnel）
 - Redis（キャッシュ。emptyDir なので再起動で消える）
 - CI 用 ServiceAccount と RBAC
 - LimitRange / ResourceQuota / PriorityClass
@@ -16,6 +16,9 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 
 上記すべて。アプリリポジトリは自分の Deployment / Service / Ingress /
 ConfigMap / Secret / Job のみを持つ。
+
+`fishing` の中のアプリ同士（fishing-app と fishing-api）は、ひとつの信頼の範囲として扱う。
+分けたくなったら、namespace を分けるか、Pod が参照できる Secret を制限する（#12 の 2）。
 
 ## アプリリポジトリへの契約
 
@@ -36,9 +39,9 @@ ConfigMap / Secret / Job のみを持つ。
 | fishing-api（Go・Stage 5） | 128Mi | 256Mi | Fishing-api |
 | redis | 64Mi | 128Mi | fishing-infra |
 | redis-exporter（redis Pod のサイドカー） | 16Mi | 32Mi | fishing-infra |
-| cloudflared | 64Mi | 128Mi | fishing-infra |
 
 ローリング更新中は対象ワークロードの limits が一時的に 2 倍必要になる。
+cloudflared は namespace `cloudflared` に別の予算がある（`manifests/cloudflared/resourcequota.yaml`）。
 
 ## bootstrap
 

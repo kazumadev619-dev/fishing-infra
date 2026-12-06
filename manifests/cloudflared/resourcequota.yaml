@@ -1,0 +1,12 @@
+# cloudflared は1 Pod。ローリング更新中の2 Pod と、余裕を少し持たせる
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: cloudflared-budget
+  namespace: cloudflared
+spec:
+  hard:
+    requests.cpu: "200m"
+    requests.memory: 256Mi
+    limits.memory: 512Mi
+    pods: "4"
