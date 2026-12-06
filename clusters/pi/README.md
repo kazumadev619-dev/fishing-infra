@@ -66,8 +66,8 @@ sudo k3s secrets-encrypt status      # Disabled, no configuration file found
 sudo k3s secrets-encrypt enable
 echo 'secrets-encryption: true' | sudo tee -a /etc/rancher/k3s/config.yaml   # 既に config.yaml があれば中身を先に確かめる
 sudo systemctl restart k3s
-sudo k3s secrets-encrypt status      # Disabled、stage は start
-sudo k3s secrets-encrypt rotate-keys # 再起動の直後は "runtime core not ready" で失敗するので、少し待って流し直す
+sudo k3s secrets-encrypt status      # Disabled、stage は start（直後は "runtime core not ready" や Internal error で失敗する。数秒待って流し直す）
+sudo k3s secrets-encrypt rotate-keys # 再起動の直後は "runtime core not ready" で失敗するので、数秒待って流し直す
 sudo k3s secrets-encrypt status      # reencrypt_finished になるまで待つ
 sudo systemctl restart k3s
 sudo k3s secrets-encrypt status      # Enabled / reencrypt_finished / All hashes match
@@ -106,12 +106,19 @@ k3s が起動しないとき（原因は `sudo journalctl -u k3s -n 50`）:
 ```bash
 sudo k3s secrets-encrypt disable
 sudo systemctl restart k3s
-sudo k3s secrets-encrypt reencrypt --force --skip
-sudo k3s secrets-encrypt status   # reencrypt_finished になるまで待つ
+sudo k3s secrets-encrypt status   # 再起動の直後は失敗することがある。数秒待って流し直す
+date -u +%T                       # 次の reencrypt を流す時刻を控える
+sudo k3s secrets-encrypt reencrypt --force --skip   # "reencryption started"。再暗号化は非同期
+kubectl get events -A --field-selector reason=SecretsUpdateComplete --sort-by=.lastTimestamp
+# 最後の行の LAST SEEN が、控えた時刻からの経過より短くなるまで待つ
 # config.yaml から secrets-encryption: true の行を消す
 sudo systemctl restart k3s
 sudo k3s secrets-encrypt status   # Disabled, no configuration file found
 ```
+
+`status` の stage は、`disable` の前の `rotate-keys` で既に `reencrypt_finished` になっているので、
+`reencrypt` を流した直後の `status` では完了を判断できない（手元でも、完了前から `reencrypt_finished` のままだった）。
+上の `SecretsUpdateComplete` の event か、`sudo journalctl -u k3s` で、`reencrypt` のあとの完了を見る。
 
 どちらも、そのあとに上の「完了の確認」をする。
 
@@ -149,6 +156,7 @@ kubectl -n cloudflared logs deploy/cloudflared | grep -i 'registered tunnel conn
 この時点では `fishing` の古い cloudflared も動いているので、公開 URL が返っても、どちらを通ったかは分からない。
 戻すときは `kubectl delete namespace cloudflared`（古いほうがそのまま受ける）。
 手順 3 を適用したあとに戻すなら、先に手順 3 の戻し方を実行する。
+main の定義は revert の PR で戻す。戻さないと、次の `./bootstrap.sh` で namespace `cloudflared` が作り直される。
 
 ### 3. 監視の適用
 
@@ -270,7 +278,7 @@ Flux と k3s の部品はクラスタの土台なので、信頼の範囲に含�
 
 - **A（推奨）: 監視を信頼の範囲に含めて進む。** 今でも operator は全権を持ち、監視はクラスタにある Secret の現物を
   読める。`sops-age` を置いて増えるのは、公開リポジトリに残る `apps/` の暗号文（過去の値を含む）を
-  復号できることである。
+  復号できることである。鍵を更新するまでは、将来の `apps/` の暗号文や、まだ適用していないブランチの暗号文も復号できる。
 - **B: operator の権限を絞る PR を先に入れる。** operator の `ownNamespaceOnly` や `rbac.createClusterRoles` に加え、
   Alloy の RBAC も変える。変更が大きく、絞った状態で監視が動くかは未検証。
 - **C: operator を使わない構成に移してから進む。** 監視の入れ直しになる。
@@ -291,6 +299,9 @@ kubectl -n flux-system get secret sops-age   # DATA 1
 
 次に **Mac** で、PR で [`.sops.yaml`](../../.sops.yaml) の **先頭** にルールを足し、テスト用の Secret を置く。
 recipients は開発者鍵、recovery 鍵、クラスタの公開鍵の3つ。CI 鍵は入れない。
+今の [`.sops.yaml`](../../.sops.yaml) の3つの公開鍵は、上から開発者、CI、recovery の順
+（FishingConditionsApp の `.sops.yaml` のコメントによる）。開発者（`age1wwpn…`）と
+recovery（`age1uugu…`）を使い、CI（`age19243…`）は入れない。順番はオーナーの記録でも確かめる。
 
 ```yaml
   - path_regex: ^apps/.*secret[^/]*\.enc\.yaml$
@@ -322,6 +333,14 @@ metadata:
 type: Opaque
 stringData:
   probe: ok
+```
+
+暗号化したあと、取り違えていないことを公開情報だけで照合する（秘密鍵のファイルは開かない）。
+
+```bash
+grep -c 'recipient: age1' apps/flux-test/secret.enc.yaml                 # 3
+grep -c 'age19243y8pewm9rq8ldjffptyvkfex2ytem2wncdhzj4gl8q0awyqqq0l56wk' apps/flux-test/secret.enc.yaml   # 0（CI 鍵が入っていない）
+grep -c '<Pi の手順で控えたクラスタの公開鍵>' apps/flux-test/secret.enc.yaml   # 1
 ```
 
 ### 6. 復号となりすましを確かめる
