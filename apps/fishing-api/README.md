@@ -37,9 +37,10 @@ Fishing-api の Dockerfile と、次の点で合わせる。
 平文のファイルは作らない。値を扱うのはオーナーだけ。Claude Code の `!` からは実行せず、
 自分のターミナルで `sops edit` を開く。
 
-**作る前に**、クラスタの鍵を使う `apps/` 用のルールを [`.sops.yaml`](../../.sops.yaml) の
-先頭に足す（`clusters/pi/README.md` の手順）。先に作った場合は `sops updatekeys` をする。
-クラスタの鍵が無いと Flux は復号できない。
+**`apps/` 用のルールが main の [`.sops.yaml`](../../.sops.yaml) の先頭に入るまで、暗号化しない**
+（`clusters/pi/README.md` の手順）。ルールが無いまま暗号化すると、クラスタの鍵が受取人に入らず、
+Flux が復号できない。[#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) の
+`.sops.yaml` では、ルールが無い間は `apps/` のファイルに当たるルールが無く、`sops` がエラーになる。
 
 ```bash
 sops edit apps/fishing-api/secrets/secret.enc.yaml
