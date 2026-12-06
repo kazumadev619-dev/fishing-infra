@@ -75,8 +75,9 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 ```
 
 `secret-lastmodified` は `unset` のまま置いてある（Secret が無いので）。`verify` が Secret と注釈の一致を確かめる。
-`app-files-sha256` は今の `app/` の値を入れてある。**今の `verify` はこの注釈を確かめない**（#12 の設計では
-CI で確かめる。未実装。`Update images` が `app/` の digest だけを書き換えるので、そのあとは手で合わせる）。
+`app-files-sha256` は今の `app/` の値を入れてある。#32 が main に入ると、`verify` が `app/` の今の sha256 との一致を確かめる
+（**#32 を先にマージする**。`scripts/ci` は main から読まれるため、それまでは確かめられない）。`Update images` も、
+`app/` の digest を書き換えるときに、この注釈を計算し直す。手で `app/` を変えたときは、上のコマンドで書き換える。
 
 ## 適用の手順（すべてオーナーの承認のあと、オーナーが実行する）
 
