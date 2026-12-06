@@ -301,7 +301,7 @@ kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io   # 3件�
 
 段1から順に suspend を外す。**前の段の確認が通ってから次に進む。**
 
-段1（Secret）:
+#### 段1（Secret）
 
 ```bash
 kubectl -n flux-system patch kustomization fishing-api-secrets --type merge -p '{"spec":{"suspend":false}}'
@@ -315,7 +315,7 @@ done
 キー名が `apps/fishing-api/README.md` の表と同じこと。続けて、同じ README の「適用したあとの確認」
 （`sslmode` と `INTERNAL_TOKEN_SECRET`）を通す。
 
-段2（migration。**本番の DB が変わる**）:
+#### 段2（migration。本番の DB が変わる）
 
 ```bash
 kubectl -n flux-system patch kustomization fishing-api-db-migrate --type merge -p '{"spec":{"suspend":false}}'
@@ -324,7 +324,7 @@ kubectl -n fishing get job fishing-api-db-migrate      # COMPLETIONS 1/1
 kubectl -n fishing logs job/fishing-api-db-migrate
 ```
 
-段3（本体）:
+#### 段3（本体）
 
 ```bash
 kubectl -n flux-system patch kustomization fishing-api --type merge -p '{"spec":{"suspend":false}}'
