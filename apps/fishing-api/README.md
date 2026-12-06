@@ -3,8 +3,9 @@
 Fishing-api を Pi の k3s で動かすための定義。クラスタの中の Flux が fishing-infra の main を
 段ごとに適用する。設計は [fishing-infra#12](https://github.com/kazumadev619-dev/fishing-infra/issues/12)。
 
-**下書き。** Flux の導入と名前は
-[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14) で決める。
+**下書き。** 名前と置き方は `clusters/pi/` の定義（[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14)）に
+合わせている。`clusters/pi/` は [#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) と
+[#25](https://github.com/kazumadev619-dev/fishing-infra/pull/25) が main に入るまで無い。
 
 | 段 | ディレクトリ | Flux の Kustomization | 中身 |
 |---|---|---|---|
@@ -12,8 +13,8 @@ Fishing-api を Pi の k3s で動かすための定義。クラスタの中の F
 | 2 | `db-migrate/` | `fishing-api-db-migrate` | goose の migration の Job |
 | 3 | `app/` | `fishing-api` | Deployment、Service、NetworkPolicy、ConfigMap |
 
-このディレクトリにはマニフェストだけを置く。Flux の Kustomization、ServiceAccount、Role は
-`clusters/pi/` に置き、オーナーが Pi で手で適用する。
+このディレクトリには、アプリのマニフェストとこの README を置く。Flux の Kustomization、
+ServiceAccount、Role は `clusters/pi/` の側で持ち、オーナーが Pi で手で適用する。
 
 役割の分担:
 
@@ -150,13 +151,20 @@ done
 「fishing-api の段 1〜3 を適用する」にまとめる。
 
 1. 段0（同じ README の手順 1〜6）を済ませる。Flux と、`fishing-api` 用の ServiceAccount と Role が入る。
-2. Fishing-api の `docs/goose-adopt-production.md` の手順 (a)(b) を済ませる。
+2. FishingConditionsApp の deploy を止めてから、Fishing-api の
+   [`docs/goose-adopt-production.md`](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/goose-adopt-production.md)
+   の手順 (a)(b) を済ませる。deploy は同じ手順の (c) が終わるまで止めておく。deploy は Prisma の
+   `db-migrate` Job を流すので、間に流れると、比べたスキーマが変わるか、両方からスキーマを変える。
+   Next を Flux でデプロイしている場合も、Prisma の Job が流れないようにする。
 3. 同じ節の「適用の前にそろえるもの」をそろえる。上の「Secret」の暗号化ファイルを足した PR が main に
    入っていて、`db-migrate/` と `app/` の `images` が使うタグと digest になっていること。
 4. 同じ節の「手順」のとおり、空の Secret `fishing-api-secret` と `fishing-api-migrate-secret` を作り、
    Flux の Kustomization `fishing-api-secrets`、`fishing-api-db-migrate`、`fishing-api` を適用して、
    段1から順に suspend を外す。値は段1の Flux が復号して入れる。
 5. 下の「適用したあとの確認」と「確認: probe と NetworkPolicy」を通す。
+6. 手順書の (c) を終える。段2 の Job が本番で成功したことを確かめてから、FishingConditionsApp の
+   Prisma の `db-migrate` Job を外す。外す変更が反映されるまで Prisma の Job は流さず、deploy を
+   再開しない。途中でやめるときや失敗したときは、手順書の「後片付け」に従う。
 
 Secret の値を Pi で復号して適用しない（`sops -d` の出力を `kubectl apply` に渡さない）。
 Pi に開発者の age 鍵が要るうえ、client-side apply の注釈に平文の値が残るためである。
