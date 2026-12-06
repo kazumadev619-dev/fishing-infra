@@ -45,6 +45,8 @@ APPS = {
                         "AUTH_TRUST_HOST", "REDIS_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"],
         # この段のファイル全体の sha256 を、Pod テンプレートの注釈に持つ（fishing-infra#12 の 4）
         "files_hash_dir": "app",
+        # 注釈を持つ Job（スモークテスト。app/ だけを変えた PR でも流れ直す）
+        "files_hash_job": "fishing-app-smoke",
         # https でないとセッション Cookie の Secure が外れる（FishingConditionsApp#134）
         "https_keys": ["AUTH_URL"],
     },
@@ -324,27 +326,28 @@ def files_sha256(directory):
     (cd <dir> && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256) と同じ値。"""
     lines = "".join(
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(directory).as_posix()}\n"
-        for p in sorted((q for q in directory.rglob("*") if q.is_file()),
+        for p in sorted((q for q in directory.rglob("*") if q.is_file() and not q.is_symlink()),
                         key=lambda q: ("./" + q.relative_to(directory).as_posix()).encode())
     )
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
 def check_files_hash(root, app, docs):
-    """Pod テンプレートの注釈が、段のファイルの今のハッシュと同じか。
+    """スモークテストの Job の Pod テンプレートの注釈が、段のファイルの今のハッシュと同じか。
     config.env だけを変えた PR でも、Pod テンプレートが変わってスモークテストが流れ直すようにする。"""
-    sub = (APPS.get(app) or {}).get("files_hash_dir")
+    rule = APPS.get(app) or {}
+    sub, job = rule.get("files_hash_dir"), rule.get("files_hash_job")
     directory = root / "apps" / app / sub if sub else None
     if not directory or not directory.is_dir():
         return []
-    want = files_sha256(directory)
-    seen = [((t.get("metadata") or {}).get("annotations") or {}).get(FILES_ANNOTATION)
-            for _, t in pod_templates(docs)]
-    seen = [v for v in seen if v is not None]
-    if not seen:
-        return [f"apps/{app}: {FILES_ANNOTATION} の注釈を持つ Pod テンプレートが無い"]
-    return [f"apps/{app}: 注釈 {FILES_ANNOTATION} が apps/{app}/{sub}/ の今の sha256 と違う"
-            for v in seen if v != want]
+    target = next((t for d, t in pod_templates(docs)
+                   if d.get("kind") == "Job" and d["metadata"]["name"] == job), None)
+    if target is None:
+        return [f"apps/{app}: Job/{job} が無い（{FILES_ANNOTATION} を持たせる）"]
+    seen = ((target.get("metadata") or {}).get("annotations") or {}).get(FILES_ANNOTATION)
+    if seen != files_sha256(directory):
+        return [f"apps/{app}: Job/{job} の注釈 {FILES_ANNOTATION} が apps/{app}/{sub}/ の今の sha256 と違う（または無い）"]
+    return []
 
 
 def check_workload(app, docs):
@@ -374,7 +377,7 @@ def check_workload(app, docs):
     if not used:
         return errors + [f"apps/{app}: Deployment がハッシュ付きの {rule['configmap']} を参照していない"]
     data = maps[used[0]]
-    errors += [f"apps/{app}: ConfigMap に {k} が無い" for k in rule["config_keys"] if k not in data]
+    errors += [f"apps/{app}: ConfigMap に {k} が無い" for k in rule["config_keys"] if not data.get(k)]
     errors += [f"apps/{app}: {k} が https:// で始まらない" for k in rule["https_keys"]
                if not data.get(k, "").startswith("https://")]
     return errors

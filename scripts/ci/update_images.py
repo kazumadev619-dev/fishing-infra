@@ -50,17 +50,25 @@ def image_entries(root, app):
                     yield path.parent, entry["name"], entry.get("newTag", "")
 
 
+FILES_LINE = re.compile(
+    rf"^([ \t-]*[\"']?{re.escape(FILES_ANNOTATION)}[\"']?:[ \t]*)([\"']?)[^\s\"'#]*\2[ \t]*$", re.M)
+
+
 def refresh_files_hash(root, app):
-    """app/ の digest を書き換えたので、注釈 app-files-sha256 を今の値にそろえる（verify が確かめる）。"""
+    """app/ の digest を書き換えたので、注釈 app-files-sha256 を今の値にそろえる（verify が確かめる）。
+    ハッシュの計算元（app/ など）と、コメント行は書き換えない。"""
     sub = APPS[app].get("files_hash_dir")
-    if not sub or not (root / "apps" / app / sub).is_dir():
+    source = root / "apps" / app / sub if sub else None
+    if not source or not source.is_dir():
         return
-    now = files_sha256(root / "apps" / app / sub)
-    pattern = re.compile(rf"({re.escape(FILES_ANNOTATION)}:[ \t]*[\"']?)[^\s\"']+")
-    for path in (root / "apps" / app).rglob("*.yaml"):
+    now = files_sha256(source)
+    for path in (p for suffix in ("*.yaml", "*.yml") for p in (root / "apps" / app).rglob(suffix)):
+        if source in path.parents:
+            continue
         text = path.read_text()
-        if FILES_ANNOTATION in text:
-            path.write_text(pattern.sub(lambda m: m[1] + now, text))
+        new = FILES_LINE.sub(lambda m: f"{m[1]}{m[2]}{now}{m[2]}", text)
+        if new != text:
+            path.write_text(new)
 
 
 def marker(digests):
@@ -80,10 +88,10 @@ def update(root, app):
     tag, digests = picked
     for directory, name, _ in entries:
         run("kustomize", "edit", "set", "image", f"{name}:{tag}@{digests[name]}", cwd=directory)
-    refresh_files_hash(root, app)
     if not run("git", "status", "--porcelain", "--", f"apps/{app}", cwd=root):
         print(f"{app}: {tag} は適用済み")
         return
+    refresh_files_hash(root, app)
 
     branch = f"chore/update-{app}"
     # head=<owner>:<branch> で自分のリポジトリのブランチだけを、全ページ読む。
