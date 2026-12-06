@@ -146,19 +146,20 @@ done
 
 ## 最初のデプロイ（オーナーの承認が要る）
 
-1. Flux を入れ、`fishing-api` 用の ServiceAccount と Role を適用する（`clusters/pi/`）。
-2. Fishing-api の `docs/goose-adopt-production.md` の手順 (a)(b) を済ませる。
-3. 2 つの Secret を作る。Role は Secret を作れない前提なので、初回はオーナーが Pi で作る
-   （`sops -d <ファイル> | kubectl apply -f -`）。
-4. `db-migrate/` と `app/` の `images` が、使うタグと digest になっていることを確かめる。
-5. `clusters/pi/` に足した3段の Flux の Kustomization を適用する（`suspend: true` で入る）。
-6. 段1 から順に suspend を外し（`flux resume kustomization <名前>`。`flux` の CLI が無ければ
-   `kubectl -n flux-system patch kustomization <名前> --type=merge -p '{"spec":{"suspend":false}}'`）、
-   Ready を待ってから次に進む。
-7. 下の確認をする。
+適用のコマンドは、[`clusters/pi/README.md`](../../clusters/pi/README.md) の
+「fishing-api の段 1〜3 を適用する」にまとめる。
 
-Flux の Kustomization の定義に `suspend: true` を書くので、適用し直すと止まる。
-適用し直したあとは、もう一度 suspend を外す。
+1. 段0（同じ README の手順 1〜6）を済ませる。Flux と、`fishing-api` 用の ServiceAccount と Role が入る。
+2. Fishing-api の `docs/goose-adopt-production.md` の手順 (a)(b) を済ませる。
+3. 同じ節の「適用の前にそろえるもの」をそろえる。上の「Secret」の暗号化ファイルを足した PR が main に
+   入っていて、`db-migrate/` と `app/` の `images` が使うタグと digest になっていること。
+4. 同じ節の「手順」のとおり、空の Secret `fishing-api-secret` と `fishing-api-migrate-secret` を作り、
+   Flux の Kustomization `fishing-api-secrets`、`fishing-api-db-migrate`、`fishing-api` を適用して、
+   段1から順に suspend を外す。値は段1の Flux が復号して入れる。
+5. 下の「適用したあとの確認」と「確認: probe と NetworkPolicy」を通す。
+
+Secret の値を Pi で復号して適用しない（`sops -d` の出力を `kubectl apply` に渡さない）。
+Pi に開発者の age 鍵が要るうえ、client-side apply の注釈に平文の値が残るためである。
 
 ## 失敗したときと戻し方
 
