@@ -30,8 +30,8 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 | `fishing-app-down` | `fishing-app` の利用可能な Pod が 0 | 2分 | critical | 利用者がサイトを開けない |
 | `fishing-tunnel-down` | `cloudflared`（namespace `cloudflared`）の利用可能な Pod が 0、またはデータが無い | 2分 | critical | アプリが動いていても、インターネットから届かない |
 | `fishing-redis-down` | `redis_up` が 0、またはデータが無い | 2分 | warning | サイトは動くが表示が遅くなり、外部 API の呼び出しが増える |
-| `fishing-pod-restarting` | namespace `fishing`・`cloudflared`・`flux-system` のコンテナが 15分で 3回以上再起動した | なし | warning | 再起動のあいだ、サイトが開けないかエラーになる |
-| `fishing-memory-near-limit` | Pod のメモリが上限の 90% を超えた | 10分 | warning | 超えると OOMKilled になり、サイトが一時的に開けなくなる |
+| `fishing-pod-restarting` | namespace `fishing`・`cloudflared`・`flux-system` のコンテナが 15分で 3回以上再起動した | なし | warning | `fishing`・`cloudflared` では再起動のあいだサイトが開けないかエラーになる。`flux-system` では main の変更が適用されない |
+| `fishing-memory-near-limit` | namespace `fishing`・`cloudflared`・`flux-system` の Pod のメモリが上限の 90% を超えた | 10分 | warning | 超えると OOMKilled になる。`fishing`・`cloudflared` ではサイトが一時的に開けなくなり、`flux-system` では main の変更の適用が遅れる |
 | `fishing-flux-warning` | `flux-system` の Warning の k8s イベントが直近10分にある（Loki） | なし | warning | サイトは動くが、main の変更が適用されていない可能性がある |
 | `fishing-pi-disk-full` | Pi の `/` の使用率が 85% を超えた | 15分 | warning | いっぱいになると Pod の起動やログの書き込みができず、サイトが止まる |
 | `fishing-pi-memory-low` | Pi の使えるメモリが 10% を切った | 10分 | warning | Pod が止められたり、Pi 全体が遅くなったりする |
@@ -108,8 +108,14 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 ### 4. ルール
 
 `fishing-flux-warning` が使う Loki のラベル（`level`、`reason`、`name`）は、Grafana Cloud の上ではまだ確かめていない。
-No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で
-`{cluster="fishing-pi",job="integrations/kubernetes/eventhandler",level="Warning"}` を開いて確かめる。
+No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で確かめる。
+ふだんは Warning のイベントが無いことがあるので、`level` で絞らずに見る。時間の範囲は、行が出るまで広げる。
+
+1. `{cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}` の行を開き、`level`、`reason`、`name` がある。
+2. `sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}[1h]))`
+   の結果の系列に、`reason` と `name` が付く。
+
+違っていれば、式を直してから取り込む。
 
 1. 画面でフォルダ `fishing` を作る。
 2. データソース UID を確かめる（Connections → Data sources で開き、URL の末尾）。
