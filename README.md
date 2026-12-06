@@ -11,14 +11,14 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 - CI 用 ServiceAccount と RBAC
 - LimitRange / ResourceQuota / PriorityClass
 - 監視の収集基盤（namespace `monitoring`。Alloy / node-exporter / kube-state-metrics を Grafana Cloud へ）
-- fishing-api の定義（Deployment / Service / NetworkPolicy / ConfigMap / Secret / db-migrate の CronJob。
-  [`manifests/fishing-api/`](manifests/fishing-api/README.md)）
+
+- fishing-api の定義（[`apps/fishing-api/`](apps/fishing-api/README.md)。Flux で適用する。準備中）
 
 ## アプリリポジトリが所有してはいけないもの
 
 上記すべて。FishingConditionsApp は自分の Deployment / Service / Ingress /
-ConfigMap / Secret / Job のみを持つ。Fishing-api はマニフェストを持たず、CI がイメージだけを
-差し替える。
+ConfigMap / Secret / Job のみを持つ。Fishing-api はマニフェストを持たず、CI はイメージの
+build、push、署名だけをする。
 
 ## アプリリポジトリへの契約
 
@@ -51,11 +51,6 @@ ConfigMap / Secret / Job のみを持つ。Fishing-api はマニフェストを�
 ```bash
 ./bootstrap.sh
 ```
-
-fishing-api の定義は `bootstrap.sh` に含めず、`./scripts/apply-fishing-api.sh` で適用する
-（[手順](manifests/fishing-api/README.md)）。
-k3s を再構築した場合は、`bootstrap.sh` のあとにこれも流し、Fishing-api の deploy を
-`workflow_dispatch` で流し直す（適用しただけではイメージが実在しないタグのままになる）。
 
 **CI からは実行しない。** cloudflared の設定を CI から壊すと、CI 自身がクラスタに
 到達できなくなり、Pi への SSH でしか復旧できなくなる。

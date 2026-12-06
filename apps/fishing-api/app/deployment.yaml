@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: fishing-api
 spec:
   replicas: 1
-  # CI の rollout status の timeout より短くして、ProgressDeadlineExceeded で失敗させる
+  # Flux の段の timeout（5 分）より短くして、ProgressDeadlineExceeded で失敗させる
   progressDeadlineSeconds: 240
   revisionHistoryLimit: 10
   strategy:
@@ -22,6 +22,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: fishing-api
+      annotations:
+        # secret.enc.yaml の sops.lastmodified にそろえる（../README.md）
+        fishing-infra/secret-lastmodified: unset
     spec:
       automountServiceAccountToken: false
       # preStop の 5 秒と Go の停止期限 20 秒を、この 30 秒に収める（Fishing-api#63）
@@ -34,10 +37,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fishing-api
-          # unset は実在しないタグ。実際のタグは Fishing-api の CI が set image で入れ、
-          # scripts/apply-fishing-api.sh は今のタグを引き継いで適用する。
-          # このファイルを直接 kubectl apply しないこと。
-          image: ghcr.io/kazumadev619-dev/fishing-api:unset
+          # タグと digest は kustomization.yaml の images で指定する
+          image: ghcr.io/kazumadev619-dev/fishing-api
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

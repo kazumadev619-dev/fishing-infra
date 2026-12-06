@@ -1,0 +1,69 @@
+# 段に分けた Flux の Kustomization。Flux は適用せず、オーナーが Pi で手で適用する（../README.md）。
+# GitRepository、ServiceAccount、復号の鍵の Secret の名前は fishing-infra#14 に合わせる（下書き）。
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fishing-api-secrets
+  namespace: flux-system
+spec:
+  # 初回はオーナーが Pi で順に外す
+  suspend: true
+  sourceRef:
+    kind: GitRepository
+    name: fishing-infra
+  path: ./apps/fishing-api/secrets
+  targetNamespace: fishing
+  serviceAccountName: fishing-api
+  interval: 30m
+  retryInterval: 2m
+  timeout: 2m
+  wait: true
+  prune: false
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fishing-api-db-migrate
+  namespace: flux-system
+spec:
+  # 初回はオーナーが Pi で順に外す
+  suspend: true
+  dependsOn:
+    - name: fishing-api-secrets
+  sourceRef:
+    kind: GitRepository
+    name: fishing-infra
+  path: ./apps/fishing-api/db-migrate
+  targetNamespace: fishing
+  serviceAccountName: fishing-api
+  interval: 30m
+  retryInterval: 2m
+  timeout: 11m
+  wait: true
+  prune: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fishing-api
+  namespace: flux-system
+spec:
+  # 初回はオーナーが Pi で順に外す
+  suspend: true
+  dependsOn:
+    - name: fishing-api-db-migrate
+  sourceRef:
+    kind: GitRepository
+    name: fishing-infra
+  path: ./apps/fishing-api/app
+  targetNamespace: fishing
+  serviceAccountName: fishing-api
+  interval: 15m
+  retryInterval: 2m
+  timeout: 5m
+  wait: true
+  prune: true

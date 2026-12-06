@@ -1,0 +1,22 @@
+# 段3: 本体（Flux の Kustomization fishing-api）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fishing
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: fishing-api-config
+    envs:
+      - config.env
+generatorOptions:
+  labels:
+    app.kubernetes.io/name: fishing-api
+  annotations:
+    # 新しい Pod が起動する前に旧い ConfigMap が消えないようにする（../README.md）
+    kustomize.toolkit.fluxcd.io/prune: disabled
+# db-migrate/ の images と同じ値にする
+images:
+  - name: ghcr.io/kazumadev619-dev/fishing-api
+    newTag: unset

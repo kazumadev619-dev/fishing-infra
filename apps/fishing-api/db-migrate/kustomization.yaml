@@ -1,0 +1,11 @@
+# 段2: goose の migration の Job（Flux の Kustomization fishing-api-db-migrate）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fishing
+resources:
+  - job.yaml
+# unset は実在しないタグ。署名付きのイメージができたら、タグを上げる workflow が
+# タグと digest を書く。app/ の images と同じ値にする。
+images:
+  - name: ghcr.io/kazumadev619-dev/fishing-api
+    newTag: unset
