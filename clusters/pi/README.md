@@ -111,7 +111,8 @@ date -u +%T                       # 次の reencrypt を流す時刻を控える
 sudo k3s secrets-encrypt reencrypt --force --skip   # "reencryption started"。再暗号化は非同期
 kubectl get events -A --field-selector involvedObject.kind=Node --sort-by=.lastTimestamp
 # 控えた時刻より後に、SecretsUpdateComplete か SecretsUpdateError が出るまで待つ（LAST SEEN で見分ける）
-# Error が出たら先へ進まず、sudo journalctl -u k3s で原因を見る。直らなければ上の戻し方へ
+# 5分たっても Complete も Error も出なければ、待つのをやめる。先へ進まず、sudo journalctl -u k3s で原因を見る
+# Error が出たときも同じ。直らなければ上の戻し方へ
 # config.yaml から secrets-encryption: true の行を消す
 sudo systemctl restart k3s
 sudo k3s secrets-encrypt status   # Disabled, no configuration file found
@@ -120,7 +121,10 @@ sudo k3s secrets-encrypt status   # Disabled, no configuration file found
 `status` の stage は、`disable` の前の `rotate-keys` で既に `reencrypt_finished` になっているので、
 `reencrypt` を流した直後の `status` では完了を判断できない（手元でも、完了前から `reencrypt_finished` のままだった）。
 上の Node の event（手元では Complete が Normal、`reencrypted 2 secrets` で出た。Error は再現できず未確認）か、
-`sudo journalctl -u k3s` で、`reencrypt` のあとの完了を見る。失敗すると Error の event だけが出て、Complete は出ない。
+`sudo journalctl -u k3s` で、`reencrypt` のあとの完了を見る。失敗すると Error の event が出て、Complete は出ない。
+ただし Secret の一覧取得に失敗したときは、Complete も Error も出ずに待ち続けることがある。
+待つ時間の目安は5分とする。手元の k3s では数秒で終わる量だった（正確な秒数は控えていない）ので、数十倍の余裕を見ている。
+5分を超えたら、journalctl で原因を見て、直らなければ上の戻し方へ進む。
 
 どちらも、そのあとに上の「完了の確認」をする。
 
