@@ -9,6 +9,7 @@ Pi の k3s に入れる Flux の定義。設計は fishing-infra#12、段0 の�
 | `gitrepository.yaml` | GitRepository `fishing-infra`（main、資格情報なし） |
 | `fishing-app.yaml`、`fishing-api.yaml` | アプリごとの ServiceAccount（`flux-system`）と Role（`fishing`） |
 | `test/` | 復号となりすましを確かめる一時的な定義 |
+| `fishing-api-flux.yaml` | fishing-api の段 1〜3 の Flux の Kustomization（`kustomization.yaml` には入れない。[適用の手順](#fishing-api-の段-13-を適用する)） |
 
 ## 決めた名前（アプリの定義はこれに合わせる）
 
@@ -258,6 +259,103 @@ kubectl -n fishing delete secret flux-test
 ```
 
 `apps/flux-test/` は PR で消す。
+
+## fishing-api の段 1〜3 を適用する
+
+すべてオーナーの承認のあと、オーナーが実行する。上の手順 1〜6（段0）が終わっていることが前提。
+段の中身と Secret のキーは `apps/fishing-api/README.md`。
+
+| 順 | Kustomization | path | dependsOn | timeout | interval | prune |
+|---|---|---|---|---|---|---|
+| 1 | `fishing-api-secrets` | `apps/fishing-api/secrets` | なし | 2m | 30m | false |
+| 2 | `fishing-api-db-migrate` | `apps/fishing-api/db-migrate` | `fishing-api-secrets` | 11m | 30m | true |
+| 3 | `fishing-api` | `apps/fishing-api/app` | `fishing-api-db-migrate` | 5m | 15m | true |
+
+### 適用の前にそろえるもの
+
+- #23（`clusters/pi/`）、#10（`apps/fishing-api/`）、この定義の PR が、この順で main に入っている。
+  #10 の前提（#19 と、その `APPS` への `fishing-api` の追記）は #10 の本文。
+- Secret の PR が main に入っている。`.sops.yaml` の `apps/` 用のルール（手順 5）、暗号化ファイル2つ、
+  `secrets/kustomization.yaml` の `resources`、Pod テンプレートの注釈。**入る前に段1を進めない。**
+  `resources: []` のまま進めると、Secret が無いまま段2に進む。
+- Fishing-api の `docs/goose-adopt-production.md` の手順 (a)(b) が済んでいる。
+- `db-migrate/` と `app/` の `images` が、使うタグと digest になっている。
+
+### 手順
+
+Pi の上の `fishing-infra` の clone で実行する。
+
+```bash
+git switch main && git pull
+kubectl -n flux-system wait gitrepository/fishing-infra --for=condition=Ready --timeout=180s
+kubectl -n flux-system get gitrepository fishing-infra -o jsonpath='{.status.artifact.revision}{"\n"}'
+git rev-parse HEAD                      # 上の sha1: の後ろと同じ（違えば1分ほど待つ）
+
+# Role は Secret を create できないので、空の Secret を先に作る。値は段1の Flux が入れる
+kubectl -n fishing create secret generic fishing-api-secret
+kubectl -n fishing create secret generic fishing-api-migrate-secret
+
+kubectl apply -f clusters/pi/fishing-api-flux.yaml
+kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io   # 3件。まだ何も適用されない
+```
+
+段1から順に suspend を外す。**前の段の確認が通ってから次に進む。**
+
+段1（Secret）:
+
+```bash
+kubectl -n flux-system patch kustomization fishing-api-secrets --type merge -p '{"spec":{"suspend":false}}'
+kubectl -n flux-system wait kustomization/fishing-api-secrets --for=condition=Ready --timeout=3m
+# キー名だけを出す（値は出さない）
+for s in fishing-api-secret fishing-api-migrate-secret; do
+  echo "$s:"; kubectl -n fishing get secret "$s" -o go-template='{{range $k,$v := .data}}  {{$k}}{{"\n"}}{{end}}'
+done
+```
+
+キー名が `apps/fishing-api/README.md` の表と同じこと。続けて、同じ README の「適用したあとの確認」
+（`sslmode` と `INTERNAL_TOKEN_SECRET`）を通す。
+
+段2（migration。**本番の DB が変わる**）:
+
+```bash
+kubectl -n flux-system patch kustomization fishing-api-db-migrate --type merge -p '{"spec":{"suspend":false}}'
+kubectl -n flux-system wait kustomization/fishing-api-db-migrate --for=condition=Ready --timeout=12m
+kubectl -n fishing get job fishing-api-db-migrate      # COMPLETIONS 1/1
+kubectl -n fishing logs job/fishing-api-db-migrate
+```
+
+段3（本体）:
+
+```bash
+kubectl -n flux-system patch kustomization fishing-api --type merge -p '{"spec":{"suspend":false}}'
+kubectl -n flux-system wait kustomization/fishing-api --for=condition=Ready --timeout=6m
+kubectl -n fishing rollout status deploy/fishing-api
+kubectl -n fishing get pods -l app.kubernetes.io/name=fishing-api   # 1/1、RESTARTS が増えない
+kubectl -n flux-system get events --field-selector type=Warning
+```
+
+最後に `apps/fishing-api/README.md` の「確認: probe と NetworkPolicy」を通す。
+
+`fishing-api-flux.yaml` を適用し直すと3件とも `suspend: true` に戻る。適用し直したら、上の順で外し直す。
+
+### 失敗したときと戻し方
+
+- 失敗した理由: `kubectl -n flux-system describe kustomization <名前>`。段2は
+  `kubectl -n fishing logs job/fishing-api-db-migrate`。
+- 止める: 後ろの段から suspend する。
+
+  ```bash
+  for k in fishing-api fishing-api-db-migrate fishing-api-secrets; do
+    kubectl -n flux-system patch kustomization "$k" --type merge -p '{"spec":{"suspend":true}}'
+  done
+  ```
+
+- 3件とも一度も suspend を外していなければ、`kubectl delete -f clusters/pi/fishing-api-flux.yaml` と
+  `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（空の Secret）で、適用の前に戻る。
+- 一度でも外したあとは、Kustomization を **削除しない**（prune で適用したものが消える）。
+- マニフェストと Secret を戻すのは git の revert。**DB のスキーマは戻らない。**
+- まだ誰も使っていない最初のデプロイで本体を取り下げるときは、止めたあとに
+  `kubectl -n fishing scale deploy/fishing-api --replicas=0`。
 
 ## 手元で確かめたこと
 
