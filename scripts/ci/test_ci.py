@@ -5,6 +5,7 @@
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -86,7 +87,7 @@ PROBE_AND_ENV = """          envFrom:
 
 CONFIG = "".join(
     f"{k}=https://example.test\n"
-    for k in "NODE_ENV LOG_LEVEL AUTH_URL NEXTAUTH_URL AUTH_TRUST_HOST REDIS_URL".split()
+    for k in "NODE_ENV LOG_LEVEL AUTH_URL NEXTAUTH_URL AUTH_TRUST_HOST REDIS_URL OTEL_EXPORTER_OTLP_ENDPOINT".split()
 )
 
 
@@ -112,7 +113,15 @@ def good_tree():
         ),
         base + "app/config.env": CONFIG,
         base + "app/deploy.yaml": workload("Deployment", "fishing-app", APP, extra=PROBE_AND_ENV),
+        base + "smoke/kustomization.yaml": kustomization(["job.yaml"], [(APP, D1)]),
+        base + "smoke/job.yaml": smoke_job("unset"),
     }
+
+
+def smoke_job(files_hash):
+    return workload("Job", "fishing-app-smoke", APP).replace(
+        'secret-lastmodified: "%s"\n' % STAMP,
+        'secret-lastmodified: "%s"\n        fishing-infra/app-files-sha256: "%s"\n' % (STAMP, files_hash))
 
 
 API = "ghcr.io/kazumadev619-dev/fishing-api"
@@ -168,6 +177,10 @@ class Verify(Base):
         files = good_tree()
         files.update(change or {})
         self.write(files)
+        if "apps/fishing-app/smoke/job.yaml" not in (change or {}):
+            # app/ を変えるテストでも、注釈は今の app/ の値にそろえておく
+            self.write({"apps/fishing-app/smoke/job.yaml":
+                        smoke_job(verify_apps.files_sha256(self.root / "apps/fishing-app/app"))})
         return "\n".join(verify_apps.verify(self.root))
 
     def test_no_apps_passes(self):
@@ -409,6 +422,63 @@ class Verify(Base):
         out = self.errors({"apps/fishing-app/app/deploy.yaml": workload("Deployment", "fishing-app", APP, extra=bad)})
         self.assertIn("probe", out)
 
+    def test_missing_otel_endpoint_fails(self):
+        out = self.errors({"apps/fishing-app/app/config.env": CONFIG.replace("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_X")})
+        self.assertIn("ConfigMap に OTEL_EXPORTER_OTLP_ENDPOINT が無い", out)
+
+    def test_stale_files_hash_fails(self):
+        # config.env だけを変えて、注釈を書き換え忘れた PR
+        self.errors()
+        (self.root / "apps/fishing-app/app/config.env").write_text(CONFIG + "EXTRA=1\n")
+        out = "\n".join(verify_apps.verify(self.root))
+        self.assertIn("Job/fishing-app-smoke の注釈", out)
+
+    def test_missing_files_hash_annotation_fails(self):
+        out = self.errors({"apps/fishing-app/smoke/job.yaml": workload("Job", "fishing-app-smoke", APP)})
+        self.assertIn("Job/fishing-app-smoke の注釈", out)
+
+    def test_files_hash_only_on_another_workload_fails(self):
+        # 注釈が smoke 以外にあっても、smoke に無ければ落ちる
+        files = good_tree()
+        self.write(files)
+        want = verify_apps.files_sha256(self.root / "apps/fishing-app/app")
+        out = self.errors({
+            "apps/fishing-app/smoke/job.yaml": workload("Job", "fishing-app-smoke", APP),
+            "apps/fishing-app/pre/job.yaml": smoke_job(want).replace("fishing-app-smoke", "migrate"),
+        })
+        self.assertIn("Job/fishing-app-smoke の注釈", out)
+
+    def test_smoke_job_missing_fails(self):
+        out = self.errors({"apps/fishing-app/smoke/job.yaml": smoke_job("x").replace("fishing-app-smoke", "other")})
+        self.assertIn("Job/fishing-app-smoke が無い", out)
+
+    def test_empty_config_value_fails(self):
+        out = self.errors({"apps/fishing-app/app/config.env": CONFIG.replace(
+            "OTEL_EXPORTER_OTLP_ENDPOINT=https://example.test", "OTEL_EXPORTER_OTLP_ENDPOINT=")})
+        self.assertIn("ConfigMap に OTEL_EXPORTER_OTLP_ENDPOINT が無い", out)
+
+    def test_files_hash_covers_subdirectories_and_dotfiles_but_not_symlinks(self):
+        d = self.tmp / "h"
+        (d / "sub").mkdir(parents=True)
+        (d / "a").write_text("1")
+        before = verify_apps.files_sha256(d)
+        (d / "sub" / ".hidden").write_text("2")
+        with_hidden = verify_apps.files_sha256(d)
+        self.assertNotEqual(before, with_hidden)
+        (d / "link").symlink_to(d / "a")
+        self.assertEqual(verify_apps.files_sha256(d), with_hidden)
+
+    def test_files_hash_equals_the_documented_shell_command(self):
+        tool = shutil.which("sha256sum") or shutil.which("shasum")
+        if not tool:
+            self.skipTest("sha256sum も shasum も無い")
+        self.errors()
+        directory = self.root / "apps/fishing-app/app"
+        cmd = f"find . -type f | LC_ALL=C sort | xargs {tool}{'' if 'sha256sum' in tool else ' -a 256'} | " \
+              f"{tool}{'' if 'sha256sum' in tool else ' -a 256'} | cut -c1-64"
+        done = subprocess.run(cmd, shell=True, cwd=directory, capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), verify_apps.files_sha256(directory))
+
     def test_configmap_as_files_fails(self):
         out = self.errors({"apps/fishing-app/app/kustomization.yaml": kustomization(
             ["deploy.yaml"], [(APP, D1)],
@@ -460,6 +530,47 @@ class Update(Base):
             body = self.git("show", f"origin/chore/update-fishing-app:apps/fishing-app/{stage}/kustomization.yaml")
             self.assertIn("sha-ccccccc-10-1", body)
             self.assertIn("2" * 64, body)
+
+    def test_files_hash_annotation_follows_the_new_digest(self):
+        update_images.main(self.root)
+        out = self.tmp / "branch"
+        out.mkdir()
+        archive = subprocess.run(["git", "archive", "origin/chore/update-fishing-app", "apps"],
+                                 cwd=self.root, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "x", "-C", str(out)], input=archive, check=True)
+        want = verify_apps.files_sha256(out / "apps/fishing-app/app")
+        self.assertIn(want, (out / "apps/fishing-app/smoke/job.yaml").read_text())
+        self.assertEqual(verify_apps.verify(out), [])
+
+    def test_files_hash_rewrite_handles_quotes_empty_and_comments(self):
+        base = self.root / "apps/fishing-app/smoke/job.yaml"
+        base.write_text(
+            "# fishing-infra/app-files-sha256: keep-this-comment\n"
+            "a:\n  fishing-infra/app-files-sha256: 'old'\n"
+            "  \"fishing-infra/app-files-sha256\": \"old2\"\n"
+            "  fishing-infra/app-files-sha256:\n")
+        # app/ 自身にあるコメント（計算元）は書き換えない
+        src = self.root / "apps/fishing-app/app/note.yaml"
+        src.write_text("fishing-infra/app-files-sha256: untouched\n")
+        update_images.refresh_files_hash(self.root, "fishing-app")
+        now = verify_apps.files_sha256(self.root / "apps/fishing-app/app")
+        out = base.read_text()
+        self.assertIn("# fishing-infra/app-files-sha256: keep-this-comment", out)
+        self.assertIn(f"fishing-infra/app-files-sha256: '{now}'", out)
+        self.assertIn(f'"fishing-infra/app-files-sha256": "{now}"', out)
+        self.assertEqual(out.count(now), 3)
+        self.assertEqual(src.read_text(), "fishing-infra/app-files-sha256: untouched\n")
+
+    def test_no_pr_when_only_the_annotation_is_stale(self):
+        update_images.main(self.root)
+        self.git("switch", "-q", "--detach", "origin/chore/update-fishing-app")
+        job = self.root / "apps/fishing-app/smoke/job.yaml"
+        job.write_text(job.read_text().replace(verify_apps.files_sha256(self.root / "apps/fishing-app/app"), "stale"))
+        self.git("commit", "-qam", "stale annotation")
+        Path(os.environ["FAKE_GH_LOG"]).write_text("")
+        update_images.main(self.root)
+        self.assertNotIn("pr create", self.gh_calls())
+        self.assertIn("stale", job.read_text())
 
     def test_lists_only_own_branch_without_a_cap(self):
         update_images.main(self.root)
