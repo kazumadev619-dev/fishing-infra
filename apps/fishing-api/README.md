@@ -38,9 +38,12 @@ Fishing-api の Dockerfile と、次の点で合わせる。
 自分のターミナルで `sops edit` を開く。
 
 **`apps/` 用のルールが main の [`.sops.yaml`](../../.sops.yaml) の先頭に入るまで、暗号化しない**
-（`clusters/pi/README.md` の手順）。ルールが無いまま暗号化すると、クラスタの鍵が受取人に入らず、
+（[#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) の `clusters/pi/README.md` の手順 5・6）。ルールが無いまま暗号化すると、クラスタの鍵が受取人に入らず、
 Flux が復号できない。[#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) の
 `.sops.yaml` では、ルールが無い間は `apps/` のファイルに当たるルールが無く、`sops` がエラーになる。
+誤って先に暗号化した場合は、ルールが main に入ったあと、push する前に `sops updatekeys <ファイル>` で
+受取人を合わせる。暗号化ファイルは [#10](https://github.com/kazumadev619-dev/fishing-infra/pull/10) には
+入れず、そのマージのあとの別の PR で足す。
 
 ```bash
 sops edit apps/fishing-api/secrets/secret.enc.yaml
@@ -136,7 +139,8 @@ for s in fishing-api-secret fishing-app-secret; do
 done
 ```
 
-2 行とも `length>=32:OK` で、sha256 が一致すること。
+2 行とも `length>=32:OK` で、sha256 が一致すること。Next の Secret にこのキーが入る
+（fishing-infra#16）前は `NG` になる。Next が Go への中継を使い始める前にそろえる。
 
 ## 設定を変えるとき
 
@@ -165,7 +169,9 @@ done
 5. 下の「適用したあとの確認」と「確認: probe と NetworkPolicy」を通す。
 6. 手順書の (c) を終える。段2 の Job が本番で成功したことを確かめてから、FishingConditionsApp の
    Prisma の `db-migrate` Job を外す。外す変更が反映されるまで Prisma の Job は流さず、deploy を
-   再開しない。途中でやめるときや失敗したときは、手順書の「後片付け」に従う。
+   再開しない。
+
+手順 2 以降のどこで途中でやめても、失敗しても、手順書の「後片付け」に従う。
 
 Secret の値を Pi で復号して適用しない（`sops -d` の出力を `kubectl apply` に渡さない）。
 Pi に開発者の age 鍵が要るうえ、client-side apply の注釈に平文の値が残るためである。
@@ -178,7 +184,8 @@ Pi に開発者の age 鍵が要るうえ、client-side apply の注釈に平文
 - 戻すのは git の revert。DB のスキーマは戻らないので、migration はひとつ前のアプリでも
   動く形にする。
 - 緊急に止めるときは suspend する。`kubectl delete kustomization` と
-  `flux delete kustomization` は使わない（適用したリソースも消える）。
+  `flux delete kustomization` は使わない（適用したものが消えるか、Flux の管理の外に残るか、
+  削除が終わらなくなる）。
 - Service や NetworkPolicy を定義から外すと、Role に `delete` が無ければ prune が失敗する。
   オーナーが Pi で消す。
 
