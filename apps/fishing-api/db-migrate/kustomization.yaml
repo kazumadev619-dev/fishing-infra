@@ -3,9 +3,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: fishing
 resources:
-  - job.yaml
-# unset は実在しないタグ。署名付きのイメージができたら、タグを上げる workflow が
-# タグと digest を書く。app/ の images と同じ値にする。
+- job.yaml
+# タグを上げる workflow がタグと digest を書き換える。app/ の images と同じ値にする。
 images:
-  - name: ghcr.io/kazumadev619-dev/fishing-api
-    newTag: unset
+- digest: sha256:44b850c20774815c5a75bc201ff0bf04ec5eb6e9bf5f3837373439d24396a046
+  name: ghcr.io/kazumadev619-dev/fishing-api
+  newTag: sha-2cd8812-1-1

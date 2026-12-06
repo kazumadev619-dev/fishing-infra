@@ -3,10 +3,8 @@
 Fishing-api を Pi の k3s で動かすための定義。クラスタの中の Flux が fishing-infra の main を
 段ごとに適用する。設計は [fishing-infra#12](https://github.com/kazumadev619-dev/fishing-infra/issues/12)。
 
-**下書き。** `apps/` の置き方と Flux の定義の名前は
-[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14) で変わりうる。
-署名付きのイメージ（[Fishing-api#69](https://github.com/kazumadev619-dev/Fishing-api/issues/69)）も
-まだ無い。
+**下書き。** Flux の導入と名前は
+[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14) で決める。
 
 | 段 | ディレクトリ | Flux の Kustomization | 中身 |
 |---|---|---|---|
@@ -14,7 +12,8 @@ Fishing-api を Pi の k3s で動かすための定義。クラスタの中の F
 | 2 | `db-migrate/` | `fishing-api-db-migrate` | goose の migration の Job |
 | 3 | `app/` | `fishing-api` | Deployment、Service、NetworkPolicy、ConfigMap |
 
-`flux/kustomizations.yaml` はどの段の build にも含まれない。オーナーが Pi で手で適用する。
+このディレクトリにはマニフェストだけを置く。Flux の Kustomization、ServiceAccount、Role は
+`clusters/pi/` に置き、オーナーが Pi で手で適用する。
 
 役割の分担:
 
@@ -25,7 +24,7 @@ Fishing-api を Pi の k3s で動かすための定義。クラスタの中の F
 
 ## イメージの前提
 
-Fishing-api の Dockerfile は次に合わせる。
+Fishing-api の Dockerfile と、次の点で合わせる。
 
 - `ghcr.io/kazumadev619-dev/fishing-api`（arm64）
 - サーバーは `/server`（ENTRYPOINT）、migrate は `/migrate`
@@ -37,9 +36,9 @@ Fishing-api の Dockerfile は次に合わせる。
 平文のファイルは作らない。値を扱うのはオーナーだけ。Claude Code の `!` からは実行せず、
 自分のターミナルで `sops edit` を開く。
 
-**作る前に**、クラスタ専用の鍵を `apps/` 用のルールとして [`.sops.yaml`](../../.sops.yaml) の
-先頭側に足す（fishing-infra#14）。先に作った場合は `sops updatekeys` をする。この鍵が無いと
-Flux は復号できない。
+**作る前に**、クラスタの鍵を使う `apps/` 用のルールを [`.sops.yaml`](../../.sops.yaml) の
+先頭に足す（`clusters/pi/README.md` の手順）。先に作った場合は `sops updatekeys` をする。
+クラスタの鍵が無いと Flux は復号できない。
 
 ```bash
 sops edit apps/fishing-api/secrets/secret.enc.yaml
@@ -147,19 +146,18 @@ done
 
 ## 最初のデプロイ（オーナーの承認が要る）
 
-1. Flux を入れ、`fishing-api` 用の ServiceAccount と Role を適用する（fishing-infra#14）。
-   Role には NetworkPolicy の権限も要る。Secret と ConfigMap の `delete` は与えない。
+1. Flux を入れ、`fishing-api` 用の ServiceAccount と Role を適用する（`clusters/pi/`）。
 2. Fishing-api の `docs/goose-adopt-production.md` の手順 (a)(b) を済ませる。
 3. 2 つの Secret を作る。Role は Secret を作れない前提なので、初回はオーナーが Pi で作る
    （`sops -d <ファイル> | kubectl apply -f -`）。
-4. 署名付きのイメージのタグと digest が main に入っていることを確かめる。
-5. `kubectl apply -f apps/fishing-api/flux/kustomizations.yaml`
+4. `db-migrate/` と `app/` の `images` が、使うタグと digest になっていることを確かめる。
+5. `clusters/pi/` に足した3段の Flux の Kustomization を適用する（`suspend: true` で入る）。
 6. 段1 から順に suspend を外し（`flux resume kustomization <名前>`。`flux` の CLI が無ければ
    `kubectl -n flux-system patch kustomization <名前> --type=merge -p '{"spec":{"suspend":false}}'`）、
    Ready を待ってから次に進む。
 7. 下の確認をする。
 
-`flux/kustomizations.yaml` には `suspend: true` を書いているので、適用し直すと止まる。
+Flux の Kustomization の定義に `suspend: true` を書くので、適用し直すと止まる。
 適用し直したあとは、もう一度 suspend を外す。
 
 ## 失敗したときと戻し方
