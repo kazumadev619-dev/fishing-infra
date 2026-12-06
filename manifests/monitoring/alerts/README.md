@@ -110,6 +110,7 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 `fishing-flux-warning` が使う Loki のラベル（`level`、`reason`、`name`）は、Grafana Cloud の上ではまだ確かめていない。
 No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で確かめる。
 ふだんは Warning のイベントが無いことがあるので、`level` で絞らずに見る。時間の範囲は、行が出るまで広げる。
+通常イベント（Normal）の `level` は Alloy が `Info` に書き換える。Warning はそのまま `Warning` で入る。
 
 - `{cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}` の行を開き、`namespace`、`level`、`reason`、`name` がある。
 - `sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}[1h]))`
