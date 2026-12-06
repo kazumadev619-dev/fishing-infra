@@ -21,8 +21,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: pr
+      # 確かめる側のコードは、PR が書き換えられないように main から取る。
+      # PR の base ではなく main にする（base は検証を弱めたブランチを指せるため）
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          path: main
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          src="main"
+          if [ ! -f main/scripts/ci/verify_apps.py ]; then
+            # main にまだ検証が無い、最初の PR（#19）だけがここを通る
+            echo "::warning::main に scripts/ci が無いので、PR の scripts/ci で確かめる"
+            src="pr"
+          fi
+          echo "SRC=$src" >> "$GITHUB_ENV"
+          "$src/scripts/ci/install-tools.sh"
+      - name: Verify apps
+        run: python3 "$SRC/scripts/ci/verify_apps.py" pr
+
+  # PR の scripts/ci の自己テスト。PR のコードを実行するので verify とは別のジョブにする
+  test:
+    name: test
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: ./scripts/ci/install-tools.sh
       - name: Test the checks
         run: python3 -m unittest discover -s scripts/ci
-      - name: Verify apps
-        run: python3 scripts/ci/verify_apps.py

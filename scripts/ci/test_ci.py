@@ -205,6 +205,36 @@ class Verify(Base):
         self.assertIn("alt: kustomization.yaml が無い", out)
         self.assertIn("シンボリックリンク", out)
 
+    def test_remote_references_fail_before_build(self):
+        for ref in ("https://example.test/base", "github.com/o/r", "GitHub.com/o/r//k?ref=main",
+                    "git@example.test:o/r.git", "git::https://example.test/r", "../missing"):
+            for field in ("resources", "components", "bases"):
+                with self.subTest(ref=ref, field=field):
+                    # 同じ名前のディレクトリがあっても、kustomize はリモートを先に取りにいく
+                    out = self.errors({"apps/fishing-app/x/kustomization.yaml": f'{field}:\n  - "{ref}"\n',
+                                       "apps/fishing-app/x/github.com/o/r/kustomization.yaml": "resources: []\n"})
+                    self.assertIn("リモートの参照", out)
+                    self.assertNotIn("kustomize build", out)
+
+    def test_remote_reference_in_nested_base_fails(self):
+        out = self.errors({
+            "apps/fishing-app/x/kustomization.yaml": "resources:\n  - ../../../shared\n",
+            "shared/kustomization.yaml": "resources:\n  - https://example.test/base\n",
+        })
+        self.assertIn("shared/kustomization.yaml: リモートの参照", out)
+
+    def test_remote_patch_path_fails(self):
+        out = self.errors({"apps/fishing-app/x/kustomization.yaml":
+                           "resources: []\npatches:\n  - path: https://example.test/p.yaml\n"})
+        self.assertIn("リモートの参照", out)
+
+    def test_script_checks_the_directory_given(self):
+        self.write({"apps/fishing-app/x/job.yaml": "a: 1\n"})
+        script = Path(__file__).parent / "verify_apps.py"
+        done = subprocess.run([sys.executable, str(script), str(self.root)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("kustomization.yaml が無い", done.stdout)
+
     def test_other_probe_path_fails(self):
         bad = PROBE_AND_ENV.replace("/healthz", "/readyz")
         out = self.errors({"apps/fishing-app/app/deploy.yaml": workload("Deployment", "fishing-app", APP, extra=bad)})

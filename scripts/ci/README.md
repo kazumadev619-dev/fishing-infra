@@ -4,20 +4,26 @@
 
 | workflow | 動くとき | すること |
 |---|---|---|
-| `Verify`（`verify.yml`） | すべての PR | `verify_apps.py` |
+| `Verify`（`verify.yml`） | すべての PR | `verify` ジョブ: main の `verify_apps.py` で PR の中身を確かめる。`test` ジョブ: PR の `scripts/ci` の自己テスト |
 | `Update images`（`update-images.yml`） | 1時間ごと、手動（main だけ） | `update_images.py` |
+
+`verify` は main の `scripts/ci`（道具の版を含む）を使う。`scripts/ci` の変更は、マージした次の PR から効く。
+アプリを足すときは、`APPS` に追記する PR を先にマージし、`apps/` を足す PR をそのあとに出す。
+workflow ファイル自体は PR 側の内容で動くので、`.github/` の変更はオーナーのレビューで確かめる。
+
+定期実行は、リポジトリに60日間動きが無いと GitHub が止める。Actions の画面で有効に戻す。
 
 ## 確かめる内容
 
 - `apps/` と `*.enc.yaml` の Secret が SOPS で暗号化されている
 - `apps/` の YAML があるディレクトリに `kustomization.yaml` がある（`apps/<名前>/flux/` は除く）
+- kustomization の `resources`、`components`、`bases`、ファイルを指す欄にリモートの参照が無い。
+  クラスタ側でも kustomize-controller に `--no-remote-bases=true` を付ける（fishing-infra#14 の担当）
 - 各段の `kustomize build` の出力が kubeconform を通る
 - 出力のすべてのイメージが、digest 固定で、`verify_apps.py` の `APPS` の名前と署名者の組に合い、`cosign verify` が通る
 - 段の間で digest がそろっている
 - Pod テンプレートの注釈 `fishing-infra/secret-lastmodified` が、読む Secret の `sops.lastmodified` と同じ
 - fishing-app の probe は `/healthz` だけ。ConfigMap はハッシュ付きの名前で、必要なキーがある
-
-アプリを足すときは `APPS` に追記する。
 
 ## タグを上げる PR
 
@@ -40,10 +46,16 @@
 5. **ルールセット**（Settings → Rules → Rulesets、対象は default branch、Active）:
    - Require a pull request before merging: 承認 1、Require review from Code Owners、
      Dismiss stale approvals
-   - Require status checks: `verify`（GitHub Actions）
+   - Require status checks: `verify` と `test`（GitHub Actions）
    - Block force pushes、Restrict deletions
    - Bypass list: Repository admin を「For pull requests only」
-6. Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」は
+6. **マージをオーナーだけにする**: 5 とは別のルールセットを default branch に作り、ルールは
+   Restrict updates だけ、Bypass list は Repository admin の「For pull requests only」にする。
+   別にするのは、このルールのためのバイパスを 5 の一覧と分けて管理するため。オーナーは毎回バイパスして
+   マージすることになるので、マージの前に `verify` と `test` が緑かを自分で見る。
+   公式ドキュメント上はこのルールを public の個人リポジトリで使えるが、画面での動き
+   （バイパスのチェックが 5 のルールもまとめて外すか）は確かめていない。
+7. Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」は
    無効のままにする。
 
 確かめ方:
@@ -52,11 +64,14 @@
 gh api repos/kazumadev619-dev/fishing-infra/environments/image-update/deployment-branch-policies -q '.branch_policies[].name'
 gh api repos/kazumadev619-dev/fishing-infra/rules/branches/main -q '.[].type'
 gh api repos/kazumadev619-dev/fishing-infra/actions/permissions/workflow -q .can_approve_pull_request_reviews  # false
-gh workflow run update-images.yml -R kazumadev619-dev/fishing-infra && gh run watch -R kazumadev619-dev/fishing-infra
+gh workflow run update-images.yml -R kazumadev619-dev/fishing-infra
+sleep 10   # 新しい run が一覧に出るまで待つ
+id=$(gh run list -R kazumadev619-dev/fishing-infra --workflow update-images.yml -L 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$id" -R kazumadev619-dev/fishing-infra --exit-status
 ```
 
 `apps/` にアプリが無いうちは、PR を作らずに成功する。App で PR を作れることは、
 最初の署名付きタグが出たときに確かめる。
 
-戻し方: `gh variable delete IMAGE_UPDATE_ENABLED` で更新を止める。ルールセットは Disabled にする。
+戻し方: `gh variable delete IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra` で更新を止める。ルールセットは Disabled にする。
 鍵が漏れた疑いがあれば、App の画面で鍵を消し、インストールを外す。

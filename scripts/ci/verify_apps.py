@@ -110,6 +110,49 @@ def check_secrets(docs, where):
     return errors
 
 
+def local_refs(kustomization):
+    """kustomization が読みにいく先。(参照, ディレクトリかファイルが要るか)"""
+    for field in ("resources", "components", "bases"):
+        for ref in kustomization.get(field) or []:
+            yield str(ref), True
+    # ファイルを指す欄も URL を書ける。中身をその場に書ける欄があるので、1行の値だけを見る
+    for field in ("patches", "patchesJson6902", "patchesStrategicMerge", "replacements",
+                  "crds", "generators", "transformers", "validators"):
+        for item in kustomization.get(field) or []:
+            ref = item.get("path", "") if isinstance(item, dict) else str(item)
+            if "\n" not in ref and "://" in ref:
+                yield ref, False
+
+
+def check_remote(root, directories):
+    """リモートの参照を落とす。検証のあとで中身を差し替えられるため（kustomize build より前に見る）。"""
+    errors, seen, queue = [], set(), list(directories)
+    while queue:
+        directory = queue.pop().resolve()
+        if directory in seen:
+            continue
+        seen.add(directory)
+        for name in ("kustomization.yaml", "kustomization.yml", "Kustomization"):
+            path = directory / name
+            if not path.is_file():
+                continue
+            where = path.relative_to(root.resolve())
+            try:
+                docs = load(path.read_text())
+            except (yaml.YAMLError, UnicodeDecodeError):
+                errors.append(f"{where}: YAML として読めない")
+                continue
+            for ref, must_exist in (r for d in docs for r in local_refs(d)):
+                target = directory / ref
+                # kustomize は同じ名前のローカルがあっても、github.com/ などを先にリモートと読む
+                if (":" in ref or ref.lower().startswith("github.com/")
+                        or (must_exist and not target.exists())):
+                    errors.append(f"{where}: リモートの参照か、無いパス {ref}")
+                elif target.is_dir():
+                    queue.append(target)
+    return errors
+
+
 def stage_dirs(root):
     """YAML があるディレクトリ（apps/<名前>/flux/ は Flux が適用しないので除く）。"""
     dirs = set()
@@ -248,6 +291,9 @@ def verify(root):
     errors = check_secret_files(root)
     if errors:
         return errors  # 暗号化していないファイルがあるうちは build の出力をログに出さない
+    errors = check_remote(root, stage_dirs(root))
+    if errors:
+        return errors  # kustomize にリモートを取りにいかせない
     apps, errors = build(root)
     for app, docs in sorted(apps.items()):
         errors += check_secrets(docs, f"apps/{app} の build の出力")
@@ -258,7 +304,8 @@ def verify(root):
 
 
 if __name__ == "__main__":
-    found = verify(Path(__file__).resolve().parents[2])
+    # CI は main の版のこのスクリプトで、PR の checkout を引数に渡して確かめる
+    found = verify(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2])
     for message in found:
         print(f"NG: {message}")
     print(f"{len(found)} 件の失敗" if found else "OK")
