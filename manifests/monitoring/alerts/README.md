@@ -4,11 +4,7 @@ Grafana Cloud（スタック `orangesushi3092`）に 2026-12-05 時点で入っ�
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
-## ルール
-
-ルールは `fishing-*-alerts.yaml`。対応の手順は各ルールの `annotations.action` にあり、通知にも載る。
-
-### 限界
+## ルールの限界
 
 - No data が `OK` のルールは、メトリクス自体が無くなると鳴らない。Pi か Alloy 全体の停止は `fishing-pi-no-data` が拾う。
 - `fishing-redis-down` は、Redis の Pod が無くなってサイドカーの redis_exporter も止まった場合に鳴るよう、No data を `Alerting` にしている。
@@ -20,7 +16,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 ## 通知の振り分け
 
-`notification-policy.json` が通知ポリシー全体。Default はどこにも送らず、`service = fishing` だけを Slack に送る。
+通知ポリシー全体は `notification-policy.json`。
 
 **Default を Slack に向けない。** Grafana Cloud が最初から入れている約640件のルールまで Slack に流れる。
 
