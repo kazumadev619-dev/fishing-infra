@@ -1,0 +1,61 @@
+# Flux の Kustomization がなりすます ServiceAccount と、fishing の中だけの権限（#12 の 5）。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fishing-api
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flux-fishing-api
+  namespace: fishing
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  # 更新は fishing-api の分だけ（基盤の redis-ingress を書き換えさせない）。
+  # Flux は server-side apply（patch）で適用するので、別の名前は作れない。create は初回の作成に要る
+  # （create は resourceNames が効かないので、素の作成は絞れない）
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["fishing-api-ingress"]
+    verbs: ["update", "patch"]
+  # 初回の作成はオーナーが行う（resourceNames は create に効かない。#1）
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["fishing-api-secret", "fishing-api-migrate-secret"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux-fishing-api
+  namespace: fishing
+subjects:
+  - kind: ServiceAccount
+    name: fishing-api
+    namespace: flux-system
+roleRef:
+  kind: Role
+  name: flux-fishing-api
+  apiGroup: rbac.authorization.k8s.io
