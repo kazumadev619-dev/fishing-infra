@@ -40,6 +40,10 @@ ConfigMap / Secret / Job のみを持つ。
 
 ローリング更新中は対象ワークロードの limits が一時的に 2 倍必要になる。
 
+## Flux
+
+Pi に入れる Flux の定義と、導入の手順は [`clusters/pi/`](clusters/pi/README.md)。Pi で手で適用する。
+
 ## bootstrap
 
 初回、および cloudflared / Redis / RBAC を変更したときに Pi 上で実行する。

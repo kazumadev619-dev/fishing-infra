@@ -1,0 +1,23 @@
+# Flux の本体（source-controller と kustomize-controller だけ）。Flux は適用しない。
+# オーナーが Pi で手で適用する（../README.md）。
+# gotk-components.yaml は生成物で、手で直さない:
+#   flux install --version=v2.10.1 --components=source-controller,kustomize-controller --export
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gotk-components.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: kustomize-controller
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --no-remote-bases=true
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --no-cross-namespace-refs=true
+      # serviceAccountName の無い Kustomization は、権限を持たない default で適用させる
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --default-service-account=default
