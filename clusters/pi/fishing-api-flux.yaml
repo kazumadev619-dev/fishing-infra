@@ -66,5 +66,7 @@ spec:
   # Deployment の progressDeadlineSeconds（240）より長くする
   timeout: 5m
   wait: true
+  # Role に Job 以外の delete は無い。定義から外すと PruneFailed になり、消し忘れに気づける。
+  # 削除はオーナーが Pi で行う。この Kustomization を削除したときの戻し方は README.md
   prune: true
   suspend: true

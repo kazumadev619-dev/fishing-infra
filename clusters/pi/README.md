@@ -381,7 +381,13 @@ kubectl -n flux-system get events --field-selector type=Warning
 - Secret の PR が main に入っている。`.sops.yaml` の `apps/` 用のルール（手順 5）、暗号化ファイル2つ、
   `secrets/kustomization.yaml` の `resources`、Pod テンプレートの注釈。**入る前に段1を進めない。**
   `resources: []` のまま進めると、Secret が無いまま段2に進む。
-- Fishing-api の `docs/goose-adopt-production.md` の手順 (a)(b) が済んでいる。
+- FishingConditionsApp の deploy を止めている。deploy は Prisma の `db-migrate` Job を流すので、
+  Go の `db-migrate` と両方からスキーマを変えないようにする。**(a) の前から (c) が終わるまで止めておく**
+  （[(c) を終えて deploy を再開する](#c-を終えて-deploy-を再開する)）。Next を Flux でデプロイしている場合も、
+  Prisma の Job が流れないようにする。
+- Fishing-api の
+  [`docs/goose-adopt-production.md`](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/goose-adopt-production.md)
+  の手順 (a)(b) が済んでいる。途中でやめるときや失敗したときは、同じ手順書の「後片付け」に従う。
 - `db-migrate/` と `app/` の `images` が、使うタグと digest になっている。
 
 ### 手順
@@ -390,9 +396,15 @@ Pi の上の `fishing-infra` の clone で実行する。
 
 ```bash
 git switch main && git pull
-kubectl -n flux-system wait gitrepository/fishing-infra --for=condition=Ready --timeout=180s
-kubectl -n flux-system get gitrepository fishing-infra -o jsonpath='{.status.artifact.revision}{"\n"}'
-git rev-parse HEAD                      # 上の sha1: の後ろと同じ（違えば1分ほど待つ）
+want=$(git rev-parse HEAD)
+for i in $(seq 30); do   # 最大で約5分。手順 6 と同じ待ち方
+  rev=$(kubectl -n flux-system get gitrepository fishing-infra -o jsonpath='{.status.artifact.revision}')
+  git fetch -q origin main
+  git merge-base --is-ancestor "$want" "${rev##*:}" 2>/dev/null && break
+  sleep 10
+done
+git merge-base --is-ancestor "$want" "${rev##*:}" && echo 取り込み済み || echo 未取り込み
+# 「未取り込み」なら進めず、kubectl -n flux-system describe gitrepository fishing-infra を見る
 
 # Role は Secret を create できないので、空の Secret を先に作る。値は段1の Flux が入れる
 kubectl -n fishing create secret generic fishing-api-secret
@@ -420,7 +432,12 @@ done
 ```
 
 キー名が `apps/fishing-api/README.md` の表と同じこと。続けて、同じ README の「適用したあとの確認」
-（`sslmode` と `INTERNAL_TOKEN_SECRET`）を通す。
+（`sslmode` と `INTERNAL_TOKEN_SECRET`）を流す。
+
+- `sslmode` は2件とも `OK` であること。
+- `INTERNAL_TOKEN_SECRET` は、#16（`apps/fishing-app/` への切り替え）の前は `fishing-api-secret` の行が
+  `length>=32:OK` なら段2に進む。`fishing-app-secret` にはまだこのキーが無いので、その行は `NG` になる。
+- 2つの Secret の sha256 が一致することは、#16 を適用するときに確かめる（Next が Go への中継を使い始める前）。
 
 #### 段2（migration。本番の DB が変わる）
 
@@ -443,17 +460,39 @@ kubectl -n flux-system get events --field-selector type=Warning
 
 最後に `apps/fishing-api/README.md` の「確認: probe と NetworkPolicy」を通す。
 
+#### (c) を終えて deploy を再開する
+
+手順書の (c) を終える。
+
+1. 段2の Job のログに `"msg":"migration succeeded"` があり、本番で動いたことを確かめる。
+2. FishingConditionsApp の Prisma の `db-migrate` Job を外す。
+3. 外す変更が反映されてから、FishingConditionsApp の deploy を再開する。それまで Prisma の Job は流さない。
+4. 手順書の「後片付け」をする。
+
 `fishing-api-flux.yaml` を適用し直すと3件とも `suspend: true` に戻る。適用し直したら、上の順で外し直す。
 
 ### 失敗したときと戻し方
 
-- 失敗した理由: `kubectl -n flux-system describe kustomization <名前>`。段2は
-  `kubectl -n fishing logs job/fishing-api-db-migrate`。
+- 失敗した理由: `kubectl -n flux-system describe kustomization <名前>`。段2は次も見る。コンテナが
+  起動する前の失敗（イメージの取得、PSA、ResourceQuota など）はログに出ない。
+
+  ```bash
+  kubectl -n fishing describe job fishing-api-db-migrate
+  kubectl -n fishing get pods -l job-name=fishing-api-db-migrate
+  kubectl -n fishing logs job/fishing-api-db-migrate
+  ```
+
+  段2の Job が本番で成功するまで、FishingConditionsApp の deploy は止めたままにする。やめるときは
+  手順書の「後片付け」に従う。
 - 段2が一時的な原因（DB の停止など）で失敗し、同じタグで流し直すとき: ログを読んでから Job を消す。
-  段2の suspend を外したままなら、Flux が Job を作り直して migration が流れる。
+  段2の suspend を外したままなら、Flux が Job を作り直して migration が流れる。作り直すのは次の
+  reconcile なので、失敗した状態からは最大で約2分（`retryInterval`）、Ready だった場合は最大で約30分
+  （`interval`）かかる。すぐ流すには、削除のあとの2つ目のコマンドで reconcile を要求する。
 
   ```bash
   kubectl -n fishing delete job fishing-api-db-migrate
+  kubectl -n flux-system annotate --overwrite kustomization/fishing-api-db-migrate \
+    reconcile.fluxcd.io/requestedAt="$(date +%s)"
   kubectl -n flux-system get kustomization fishing-api-db-migrate -w   # Ready になるまで見る
   ```
 
@@ -469,6 +508,22 @@ kubectl -n flux-system get events --field-selector type=Warning
   `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（空の Secret）で、適用の前に戻る。
 - 一度でも外したあとは、Kustomization を **削除しない**（適用したものが Flux の管理の外に残るか、
   削除が終わらなくなる）。
+- 段3（`fishing-api`）は `prune: true` だが、Role に Deployment、Service、ConfigMap、NetworkPolicy、
+  Ingress の `delete` は無い。定義から外したり名前を変えたりすると `PruneFailed` で Ready=False になる。
+  これは消し忘れに気づくための意図した形で、**オーナーが Pi で古いリソースを消す**
+  （`kubectl -n fishing delete <種類> <名前>`）。次の reconcile で Ready に戻る。
+  `prune: disabled` の注釈がある旧 ConfigMap は対象にならない。
+- 段3の Kustomization を誤って削除すると、同じ理由で削除が終わらない（Deployment などは動いたまま）。
+  戻すには、finalizer を外して削除を終わらせ、定義を適用し直す。3件とも `suspend: true` に戻るので、
+  段1から順に外し直す。
+
+  ```bash
+  kubectl -n flux-system patch kustomization fishing-api --type merge -p '{"metadata":{"finalizers":null}}'
+  kubectl apply -f clusters/pi/fishing-api-flux.yaml
+  ```
+
+  段2の Kustomization の削除は Job の `delete` があるので通り、Job が消える。適用し直して suspend を外すと、
+  migration がもう一度流れる。
 - マニフェストと Secret を戻すのは git の revert。**DB のスキーマは戻らない。**
 - まだ誰も使っていない最初のデプロイで本体を取り下げるときは、止めたあとに
   `kubectl -n fishing scale deploy/fishing-api --replicas=0`。
@@ -484,5 +539,9 @@ Pi ではなく、Docker の k3s v1.34.6+k3s1 で確かめた（2026-12-06）。
   server-side apply では、別の名前の作成も拒否される
 - 使い捨ての鍵とテスト用の git サーバーで、復号となりすましの適用。`serviceAccountName` を外すと拒否される
 - cloudflared の定義が PSA restricted と ResourceQuota を通る（認証情報はダミー）
+- fishing-api の Role でなりすます `prune: true` の Kustomization（中身は公開のサンプル、Flux v2.10.1）で、
+  定義から外した Service の削除が `PruneFailed` になり、手で消すと Ready に戻る。Kustomization の削除は
+  終わらず、finalizer を外すと対象を残して消え、適用し直すと Ready になる。reconcile の要求で
+  すぐに適用し直される
 
 Pi の上の資源、Pi の `age` と `sops` の版、実際のトンネルの接続は確かめていない。
