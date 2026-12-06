@@ -39,7 +39,7 @@ Flux は server-side apply（patch）で適用するので、別の名前は拒�
 | 3 | #21 をマージし、監視を適用する | Pi と Mac（Grafana） |
 | 2b | 古い cloudflared を 0 台にして確かめ、消す | Pi と Mac |
 | 4 | Flux を入れる | Pi |
-| 5 | age 鍵を作り、ルールとテスト用の Secret の PR をマージする | Pi → Mac |
+| 5 | #27 をマージし、監視の権限を絞る（Pi）。そのあと age 鍵を作り、ルールとテスト用の Secret の PR をマージする | Pi → Mac |
 | 6 | 復号となりすましを確かめ、後片付けする | Pi → Mac |
 
 ### 1. k3s の secrets-encryption（Pi）
@@ -302,7 +302,7 @@ operator を外す構成に移れば、operator 経由でそうしたワーク�
 
 5. Pod が Running でも、権限が足りずに止まっていることがある。次を確かめる。
    - 更新の途中は、新しい operator のログの先頭に `forbidden` が残りうる（古い権限を消せずに出る）。
-     3 のあとに出た分だけを見る: `kubectl -n monitoring logs deploy/k8s-monitoring-alloy-operator --since=5m` と
+     3 のあと5分待ってから、その5分の分だけを見る: `kubectl -n monitoring logs deploy/k8s-monitoring-alloy-operator --since=5m` と
      `kubectl -n monitoring logs ds/k8s-monitoring-alloy -c alloy --since=5m` に `forbidden` が無い。
    - `kubectl -n monitoring get alloy k8s-monitoring-alloy -o jsonpath='{.status}'` が失敗を示していない。
    - この下の `can-i` の確認を流し、`monitoring` の ServiceAccount が出ない。
@@ -453,5 +453,8 @@ Pi ではなく、Docker の k3s v1.34.6+k3s1 で確かめた（2026-12-06）。
   server-side apply では、別の名前の作成も拒否される
 - 使い捨ての鍵とテスト用の git サーバーで、復号となりすましの適用。`serviceAccountName` を外すと拒否される
 - cloudflared の定義が PSA restricted と ResourceQuota を通る（認証情報はダミー）
+- 監視の権限を絞る構成（#27）: `helm template` で RBAC を描画し、ClusterRole が Alloy 用と kube-state-metrics だけになること。
+  install と、旧構成からの `helm upgrade` のあとで、`monitoring` の ServiceAccount が `flux-system` の Secret を読めない（`kubectl auth can-i` が `no`）。
+  未確認は Pi での動作（収集・アラート）、node-exporter、`helm uninstall`
 
 Pi の上の資源、Pi の `age` と `sops` の版、実際のトンネルの接続は確かめていない。
