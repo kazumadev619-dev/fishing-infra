@@ -1,0 +1,46 @@
+name: Update images
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-images
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: update
+    # IMAGE_UPDATE_ENABLED は、App と Environment を作ったあとにオーナーが入れる。
+    # 無い Environment をジョブが参照すると、保護の無いものが自動で作られるので、その前は走らせない
+    if: github.ref == 'refs/heads/main' && vars.IMAGE_UPDATE_ENABLED == 'true'
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    environment: image-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/ci/install-tools.sh
+      - name: Create GitHub App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open or update image PRs
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          python3 scripts/ci/update_images.py
