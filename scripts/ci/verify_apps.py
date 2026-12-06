@@ -5,7 +5,9 @@
 暗号化ファイルの値は、失敗の出力にも出さない（public なログに残るため）。
 """
 
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,12 +16,16 @@ import yaml
 
 # plugin の設定はその場にも書けて、中から何でも読みにいける。アプリでは使わないので禁止する
 PLUGIN_FIELDS = ("generators", "transformers", "validators")
+# kustomize は欄の名前の大文字と小文字を区別しないので、つづりがこのとおりでないものは落とす
+PATH_KEYS = {k.casefold(): k for k in (
+    "resources", "components", "bases", "patches", "patchesJson6902", "patchesStrategicMerge",
+    "replacements", "crds", "configurations", "openapi", "configMapGenerator", "secretGenerator",
+    "path", "env", "envs", "files", *PLUGIN_FIELDS)}
 ISSUER = "https://token.actions.githubusercontent.com"
 ANNOTATION = "fishing-infra/secret-lastmodified"
 REGISTRY = "ghcr.io/kazumadev619-dev/"
 
 # ディレクトリごとの、許すイメージと署名者の組。ここに無い apps/<名前>/ はイメージを持てない。
-# fishing-api は kazumadev619-dev/fishing-infra#17 で足す。
 APPS = {
     "fishing-app": {
         "images": [REGISTRY + "fishing-app", REGISTRY + "fishing-app-migrator"],
@@ -35,6 +41,17 @@ APPS = {
                         "AUTH_TRUST_HOST", "REDIS_URL"],
         # https でないとセッション Cookie の Secure が外れる（FishingConditionsApp#134）
         "https_keys": ["AUTH_URL"],
+    },
+    "fishing-api": {
+        "images": [REGISTRY + "fishing-api"],
+        "signer": "https://github.com/kazumadev619-dev/Fishing-api"
+        "/.github/workflows/deploy.yml@refs/heads/main",
+        "deployment": "fishing-api",
+        # /health は DB などを見ない
+        "probe_path": "/health",
+        "configmap": "fishing-api-config",
+        "config_keys": ["PORT", "GIN_MODE", "APP_BASE_URL", "REDIS_URL"],
+        "https_keys": ["APP_BASE_URL"],
     },
 }
 
@@ -63,7 +80,9 @@ def images_in(docs):
         # ImageVolume（volumes[].image.reference）もイメージを取ってくる
         for volume in node.get("volumes") or []:
             if isinstance(volume, dict) and "image" in volume:
-                yield (volume["image"] or {}).get("reference", "")
+                image = volume["image"]
+                # 形がおかしいものは空のイメージにして、許されていないイメージとして落とす
+                yield image.get("reference", "") if isinstance(image, dict) else ""
 
 
 def repo_of(ref):
@@ -130,6 +149,13 @@ def local_refs(kustomization):
     return [str(r) for r in refs if r]
 
 
+def ambiguous_yaml(text, docs):
+    """こことkustomize で読み方が違う書き方（マージキー、明示タグ、欄の名前の大文字と小文字）があるか。"""
+    return (any(isinstance(t, yaml.TagToken) for t in yaml.scan(text))
+            or any(k == "<<" or PATH_KEYS.get(str(k).casefold(), k) != k
+                   for node in walk(docs) for k in node))
+
+
 def check_remote(root, directories):
     """リモートの参照を落とす。検証のあとで中身を差し替えられるため（kustomize build より前に見る）。"""
     errors, seen, queue = [], set(), list(directories)
@@ -144,15 +170,21 @@ def check_remote(root, directories):
                 continue
             where = path.relative_to(root.resolve())
             try:
-                docs = load(path.read_text())
+                text = path.read_text()
+                docs = load(text)
             except (yaml.YAMLError, UnicodeDecodeError):
                 errors.append(f"{where}: YAML として読めない")
+                continue
+            if ambiguous_yaml(text, docs):
+                errors.append(f"{where}: 使えない書き方（マージキー、明示タグ、欄の名前の大文字と小文字）")
                 continue
             errors += [f"{where}: {f} は使えない" for d in docs for f in PLUGIN_FIELDS if d.get(f)]
             for ref in (r for d in docs for r in local_refs(d)):
                 target = directory / ref
                 # kustomize は同じ名前のローカルがあっても、github.com/ などを先にリモートと読む
-                if (":" in ref or ref.lower().startswith("github.com/") or not target.exists()
+                # "@" は user@host/...、"?" は git の参照の指定
+                if (any(c in ref for c in ":@?") or ref.startswith("/")
+                        or ref.lower().startswith("github.com/") or not target.exists()
                         or not target.resolve().is_relative_to(root.resolve())):
                     errors.append(f"{where}: リモートの参照か、リポジトリに無いパス {ref!r}")
                 elif target.is_dir():
@@ -161,13 +193,26 @@ def check_remote(root, directories):
 
 
 def stage_dirs(root):
-    """YAML があるディレクトリ（apps/<名前>/flux/ は Flux が適用しないので除く）。"""
+    """YAML があるディレクトリ。"""
     dirs = set()
     for path in (root / "apps").rglob("*"):
-        parts = path.relative_to(root / "apps").parts
-        if (path.suffix in (".yaml", ".yml", ".json") or path.name == "Kustomization") and not (len(parts) > 2 and parts[1] == "flux"):
+        if path.suffix in (".yaml", ".yml", ".json") or path.name == "Kustomization":
             dirs.add(path.parent)
     return sorted(dirs)
+
+
+def offline(command):
+    """GitHub Actions では、ネットワークの無い名前空間で、呼んだユーザーのまま command を動かす。
+
+    check_remote の読み方に抜けがあっても、kustomize がリモートを取れないようにする。
+    ponytail: 手元（Actions の外）では切らない。sudo と unshare がある Linux のランナー前提。
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return command
+    program = shutil.which(command[0]) or command[0]  # sudo は PATH を引き継がない
+    return ["sudo", "-n", "unshare", "--net", "--",
+            "setpriv", f"--reuid={os.getuid()}", f"--regid={os.getgid()}", "--clear-groups", "--",
+            program, *command[1:]]
 
 
 def build(root):
@@ -182,7 +227,7 @@ def build(root):
         if not (directory / "kustomization.yaml").is_file():
             errors.append(f"{name}: kustomization.yaml が無い")
             continue
-        built = subprocess.run(["kustomize", "build", str(directory)], capture_output=True, text=True)
+        built = subprocess.run(offline(["kustomize", "build", str(directory)]), capture_output=True, text=True)
         if built.returncode:
             errors.append(f"{name}: kustomize build に失敗\n{built.stderr.strip()}")
             continue

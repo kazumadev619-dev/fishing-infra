@@ -72,9 +72,12 @@ def update(root, app):
         return
 
     branch = f"chore/update-{app}"
-    prs = json.loads(run("gh", "pr", "list", "--head", branch, "--base", "main", "--state", "all",
-                         "--limit", "100", "--json", "number,state,body,isCrossRepository", cwd=root))
-    prs = [p for p in prs if not p["isCrossRepository"]]
+    # head=<owner>:<branch> で自分のリポジトリのブランチだけを、全ページ読む。
+    # gh pr list は fork の同じ名前のブランチも数え、件数に上限がある
+    pages = run("gh", "api", "--paginate", "--slurp",
+                "repos/{owner}/{repo}/pulls?state=all&base=main&per_page=100"
+                "&head={owner}:" + branch, cwd=root)
+    prs = [p for page in json.loads(pages) for p in page]
     # 閉じた PR も数える。revert や却下のあとに、同じ digest の PR を作り直し続けないため。
     # ponytail: 同じ digest をもう一度出したいときは手で PR を作る
     if any(marker(digests) in (p["body"] or "") for p in prs):
@@ -89,7 +92,7 @@ def update(root, app):
     run("git", "switch", "-C", branch, cwd=root)
     run("git", "commit", "-m", title, "--", f"apps/{app}", cwd=root)
     run("git", "push", "--force", "origin", branch, cwd=root)
-    opened = [p for p in prs if p["state"] == "OPEN"]
+    opened = [p for p in prs if p["state"] == "open"]
     if opened:
         run("gh", "pr", "edit", str(opened[0]["number"]), "--title", title, "--body", body, cwd=root)
     else:

@@ -5,6 +5,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -37,9 +38,9 @@ else:
     "gh": """#!/usr/bin/env python3
 import os, sys
 with open(os.environ["FAKE_GH_LOG"], "a") as f:
-    f.write(" ".join(sys.argv[1:3]) + "\\n")
-if sys.argv[1:3] == ["pr", "list"]:
-    print(os.environ.get("FAKE_PRS", "[]"))
+    f.write(" ".join(sys.argv[1:] if sys.argv[1] == "api" else sys.argv[1:3]) + "\\n")
+if sys.argv[1] == "api":
+    print("[%s]" % os.environ.get("FAKE_PRS", "[]"))
 """,
 }
 
@@ -111,7 +112,31 @@ def good_tree():
         ),
         base + "app/config.env": CONFIG,
         base + "app/deploy.yaml": workload("Deployment", "fishing-app", APP, extra=PROBE_AND_ENV),
-        base + "flux/kustomizations.yaml": "kind: Kustomization\n",
+    }
+
+
+API = "ghcr.io/kazumadev619-dev/fishing-api"
+API_ENV = """          envFrom:
+            - configMapRef:
+                name: fishing-api-config
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 80
+"""
+
+
+def api_tree():
+    base = "apps/fishing-api/"
+    return {
+        base + "secrets/kustomization.yaml": "resources: []\n",
+        base + "app/kustomization.yaml": kustomization(
+            ["deploy.yaml"], [(API, D1)],
+            "configMapGenerator:\n  - name: fishing-api-config\n    envs: [config.env]\n",
+        ),
+        base + "app/config.env": "PORT=8080\nGIN_MODE=release\n"
+                                 "APP_BASE_URL=https://example.test\nREDIS_URL=redis://r:6379/1\n",
+        base + "app/deploy.yaml": workload("Deployment", "fishing-api", API, extra=API_ENV),
     }
 
 
@@ -150,6 +175,19 @@ class Verify(Base):
 
     def test_good_tree_passes(self):
         self.assertEqual(self.errors(), "")
+
+    def test_fishing_api_tree_passes_with_its_own_signer(self):
+        self.assertEqual(self.errors(api_tree()), "")
+        self.assertEqual(
+            verify_apps.APPS["fishing-api"]["signer"],
+            "https://github.com/kazumadev619-dev/Fishing-api/.github/workflows/deploy.yml@refs/heads/main")
+
+    def test_fishing_api_cannot_use_another_apps_image(self):
+        files = api_tree()
+        files["apps/fishing-api/app/kustomization.yaml"] = files[
+            "apps/fishing-api/app/kustomization.yaml"].replace(API, APP)
+        files["apps/fishing-api/app/deploy.yaml"] = workload("Deployment", "fishing-api", APP, extra=API_ENV)
+        self.assertIn("許されていないイメージ", self.errors(files))
 
     def test_tag_only_image_fails(self):
         out = self.errors({"apps/fishing-app/pre/kustomization.yaml": kustomization(["job.yaml"])})
@@ -261,6 +299,66 @@ class Verify(Base):
                 out = self.errors({"apps/fishing-app/x/kustomization.yaml": body})
                 self.assertIn("リモートの参照", out)
 
+    def assert_rejected_before_build(self, body, message, extra=None):
+        out = self.errors({"apps/fishing-app/x/kustomization.yaml": body, **(extra or {})})
+        self.assertIn(message, out)
+        self.assertNotIn("kustomize build", out)
+
+    def test_yaml_features_read_differently_are_rejected(self):
+        for body in ("commonAnnotations: &a {path: x}\npatches:\n  - <<: *a\n",
+                     "openapi:\n  !!merge <<: {path: x}\n",
+                     "resources:\n  - !!binary eA==\n",
+                     "patches:\n  - path: !!str x\n"):
+            with self.subTest(body=body):
+                self.assert_rejected_before_build(body, "使えない書き方", {"apps/fishing-app/x/eA==": ""})
+
+    def test_field_names_in_other_case_are_rejected(self):
+        for body in ("Resources: [x]\n", "patches:\n  - Path: x\n", "OpenAPI: {path: x}\n",
+                     "configMapGenerator:\n  - name: c\n    Envs: [x]\n", "re\u017fources: [x]\n"):
+            with self.subTest(body=body):
+                self.assert_rejected_before_build(body, "使えない書き方")
+
+    def test_user_query_and_absolute_refs_fail(self):
+        local = self.root / "apps/fishing-app/x/inside.yaml"
+        for ref, made in (("git@example.test/o/r", "git@example.test/o/r/kustomization.yaml"),
+                          ("a/b?ref=main", "a/b?ref=main/kustomization.yaml"),
+                          (str(local), "inside.yaml")):
+            with self.subTest(ref=ref):
+                self.assert_rejected_before_build(
+                    f"resources:\n  - '{ref}'\n", "リモートの参照",
+                    {f"apps/fishing-app/x/{made}": "resources: []\n"})
+
+    def test_flux_directory_is_not_exempt(self):
+        out = self.errors({"apps/fishing-app/flux/x.yaml": "a: 1\n"})
+        self.assertIn("flux: kustomization.yaml が無い", out)
+
+    def test_image_volume_that_is_not_a_mapping_fails(self):
+        for value in ("docker.io/x", "[a]"):
+            with self.subTest(value=value):
+                vol = f"      volumes:\n        - name: v\n          image: {value}\n"
+                job = workload("Job", "migrate", MIG, extra=vol)
+                docs = verify_apps.load(job)
+                self.assertIn("", list(verify_apps.images_in(docs)))
+                self.assertIn("許されていないイメージ", "\n".join(verify_apps.check_images("fishing-app", docs)))
+
+    def test_build_command_drops_network_only_on_actions(self):
+        os.environ["GITHUB_ACTIONS"] = "false"
+        self.assertEqual(verify_apps.offline(["kustomize"]), ["kustomize"])
+        os.environ["GITHUB_ACTIONS"] = "true"
+        command = verify_apps.offline(["kustomize", "build"])
+        self.assertEqual(command[:4], ["sudo", "-n", "unshare", "--net"])
+        self.assertEqual(command[-1], "build")
+
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true", "ランナーでだけ確かめる")
+    def test_offline_command_cannot_connect_on_runner(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            code = f"import socket; socket.create_connection(('127.0.0.1', {server.getsockname()[1]}), 2)"
+            subprocess.run(["python3", "-c", code], check=True)
+            done = subprocess.run(verify_apps.offline(["python3", "-c", code]), capture_output=True, text=True)
+        self.assertIn("OSError", done.stderr)
+        who = subprocess.run(verify_apps.offline(["id", "-u"]), capture_output=True, text=True, check=True)
+        self.assertEqual(who.stdout.strip(), str(os.getuid()))
+
     def test_inline_patch_is_not_treated_as_a_path(self):
         out = self.errors({"apps/fishing-app/x/kustomization.yaml":
                            "resources: []\npatches:\n  - patch: |-\n      a: https://example.test\n"
@@ -332,20 +430,28 @@ class Update(Base):
             self.assertIn("sha-ccccccc-10-1", body)
             self.assertIn("2" * 64, body)
 
+    def test_lists_only_own_branch_without_a_cap(self):
+        update_images.main(self.root)
+        call = next(c for c in self.gh_calls() if c.startswith("api "))
+        self.assertIn("--paginate --slurp", call)
+        self.assertIn("head={owner}:chore/update-fishing-app", call)
+        self.assertIn("state=all", call)
+
+    def test_app_without_directory_is_skipped(self):
+        self.assertFalse((self.root / "apps/fishing-api").exists())
+        update_images.update(self.root, "fishing-api")
+        self.assertFalse(Path(os.environ["FAKE_GH_LOG"]).exists())
+
     def test_same_digest_pr_does_nothing(self):
         _, digests = update_images.pick("fishing-app", None)
-        os.environ["FAKE_PRS"] = json.dumps([{"number": 1, "state": "MERGED", "isCrossRepository": False,
+        os.environ["FAKE_PRS"] = json.dumps([{"number": 1, "state": "closed",
                                               "body": update_images.marker(digests)}])
         update_images.main(self.root)
         self.assertNotIn("pr create", self.gh_calls())
         self.assertEqual(self.git("ls-remote", "--heads", "origin", "chore/*"), "")
 
-    def test_open_pr_is_updated_and_fork_pr_is_ignored(self):
-        _, digests = update_images.pick("fishing-app", None)
-        os.environ["FAKE_PRS"] = json.dumps([
-            {"number": 1, "state": "OPEN", "isCrossRepository": False, "body": "old"},
-            {"number": 2, "state": "OPEN", "isCrossRepository": True, "body": update_images.marker(digests)},
-        ])
+    def test_open_pr_is_updated(self):
+        os.environ["FAKE_PRS"] = json.dumps([{"number": 1, "state": "open", "body": None}])
         update_images.main(self.root)
         self.assertIn("pr edit", self.gh_calls())
         self.assertNotIn("pr create", self.gh_calls())
