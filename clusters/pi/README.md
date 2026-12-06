@@ -301,6 +301,10 @@ kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io   # 3件�
 
 段1から順に suspend を外す。**前の段の確認が通ってから次に進む。**
 
+`kubectl wait` は、段が失敗してもすぐには終わらず `--timeout` まで待つ。待つ間は別の端末で
+`kubectl -n flux-system get kustomization <名前> -w` を実行して状態を見る。一度 Ready になった段を
+外し直すときは、前の Ready が残っていると新しい適用の前に `wait` が通るので、同じコマンドで確かめる。
+
 #### 段1（Secret）
 
 ```bash
@@ -342,6 +346,14 @@ kubectl -n flux-system get events --field-selector type=Warning
 
 - 失敗した理由: `kubectl -n flux-system describe kustomization <名前>`。段2は
   `kubectl -n fishing logs job/fishing-api-db-migrate`。
+- 段2が一時的な原因（DB の停止など）で失敗し、同じタグで流し直すとき: ログを読んでから Job を消す。
+  段2の suspend を外したままなら、Flux が Job を作り直して migration が流れる。
+
+  ```bash
+  kubectl -n fishing delete job fishing-api-db-migrate
+  kubectl -n flux-system get kustomization fishing-api-db-migrate -w   # Ready になるまで見る
+  ```
+
 - 止める: 後ろの段から suspend する。
 
   ```bash
@@ -352,7 +364,8 @@ kubectl -n flux-system get events --field-selector type=Warning
 
 - 3件とも一度も suspend を外していなければ、`kubectl delete -f clusters/pi/fishing-api-flux.yaml` と
   `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（空の Secret）で、適用の前に戻る。
-- 一度でも外したあとは、Kustomization を **削除しない**（prune で適用したものが消える）。
+- 一度でも外したあとは、Kustomization を **削除しない**（適用したものが Flux の管理の外に残るか、
+  削除が終わらなくなる）。
 - マニフェストと Secret を戻すのは git の revert。**DB のスキーマは戻らない。**
 - まだ誰も使っていない最初のデプロイで本体を取り下げるときは、止めたあとに
   `kubectl -n fishing scale deploy/fishing-api --replicas=0`。
