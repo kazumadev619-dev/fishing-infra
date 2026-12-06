@@ -228,6 +228,28 @@ class Verify(Base):
                            "resources: []\npatches:\n  - path: https://example.test/p.yaml\n"})
         self.assertIn("リモートの参照", out)
 
+    def test_remote_or_outside_refs_fail_in_every_field(self):
+        (self.tmp / "outside.yaml").write_text("a: 1\n")
+        for ref in ("github.com/o/r", "git@example.test:o/r", "../missing", "../../../../outside.yaml"):
+            for body in (f"generators:\n  - {ref}\n", f"transformers:\n  - {ref}\n",
+                         f"validators:\n  - {ref}\n", f"crds:\n  - {ref}\n",
+                         f"patchesStrategicMerge:\n  - {ref}\n", f"configurations:\n  - {ref}\n",
+                         f"patches:\n  - path: {ref}\n", f"replacements:\n  - path: {ref}\n",
+                         f"openapi:\n  path: {ref}\n",
+                         f"configMapGenerator:\n  - name: c\n    envs: ['{ref}']\n",
+                         f"configMapGenerator:\n  - name: c\n    files: ['k={ref}']\n"):
+                with self.subTest(body=body):
+                    out = self.errors({"apps/fishing-app/x/kustomization.yaml": body})
+                    self.assertIn("リモートの参照", out)
+                    self.assertNotIn("kustomize build", out)
+
+    def test_inline_patch_is_not_treated_as_a_path(self):
+        out = self.errors({"apps/fishing-app/x/kustomization.yaml":
+                           "resources: []\npatches:\n  - patch: |-\n      a: https://example.test\n"
+                           "    target: {kind: Job}\n"
+                           "patchesStrategicMerge:\n  - |-\n    kind: Job\n    a: https://example.test\n"})
+        self.assertNotIn("リモートの参照", out)
+
     def test_script_checks_the_directory_given(self):
         self.write({"apps/fishing-app/x/job.yaml": "a: 1\n"})
         script = Path(__file__).parent / "verify_apps.py"

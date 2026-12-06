@@ -111,17 +111,20 @@ def check_secrets(docs, where):
 
 
 def local_refs(kustomization):
-    """kustomization が読みにいく先。(参照, ディレクトリかファイルが要るか)"""
-    for field in ("resources", "components", "bases"):
-        for ref in kustomization.get(field) or []:
-            yield str(ref), True
-    # ファイルを指す欄も URL を書ける。中身をその場に書ける欄があるので、1行の値だけを見る
-    for field in ("patches", "patchesJson6902", "patchesStrategicMerge", "replacements",
-                  "crds", "generators", "transformers", "validators"):
+    """kustomization が読みにいく先をすべて返す。中身をその場に書いた値（複数行）は除く。"""
+    refs = []
+    for field in ("resources", "components", "bases", "patches", "patchesJson6902",
+                  "patchesStrategicMerge", "replacements", "crds", "configurations",
+                  "generators", "transformers", "validators"):
         for item in kustomization.get(field) or []:
-            ref = item.get("path", "") if isinstance(item, dict) else str(item)
-            if "\n" not in ref and "://" in ref:
-                yield ref, False
+            refs.append(item.get("path") if isinstance(item, dict) else item)
+    refs.append((kustomization.get("openapi") or {}).get("path"))
+    for field in ("configMapGenerator", "secretGenerator"):
+        for generator in kustomization.get(field) or []:
+            refs += generator.get("envs") or []
+            refs.append(generator.get("env"))
+            refs += [str(f).split("=", 1)[-1] for f in generator.get("files") or []]
+    return [str(r) for r in refs if r and "\n" not in str(r)]
 
 
 def check_remote(root, directories):
@@ -142,12 +145,12 @@ def check_remote(root, directories):
             except (yaml.YAMLError, UnicodeDecodeError):
                 errors.append(f"{where}: YAML として読めない")
                 continue
-            for ref, must_exist in (r for d in docs for r in local_refs(d)):
+            for ref in (r for d in docs for r in local_refs(d)):
                 target = directory / ref
                 # kustomize は同じ名前のローカルがあっても、github.com/ などを先にリモートと読む
-                if (":" in ref or ref.lower().startswith("github.com/")
-                        or (must_exist and not target.exists())):
-                    errors.append(f"{where}: リモートの参照か、無いパス {ref}")
+                if (":" in ref or ref.lower().startswith("github.com/") or not target.exists()
+                        or not target.resolve().is_relative_to(root.resolve())):
+                    errors.append(f"{where}: リモートの参照か、リポジトリに無いパス {ref}")
                 elif target.is_dir():
                     queue.append(target)
     return errors
