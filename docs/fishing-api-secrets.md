@@ -59,7 +59,8 @@
 ## 手順
 
 fishing-infra の clone のルートで、まず `bash` を起動する（以下は bash で実行する）。
-値は平文のファイル、コマンドの引数、子プロセスの環境変数、シェルの履歴、画面に出ない。bash のメモリとパイプだけを通る。
+値は平文のファイル、コマンドの引数、シェルの履歴、画面に出ない。bash のメモリとパイプだけを通る。
+子プロセスの環境変数にも出ないが、それは手順 0 が値の変数を export 済みでない状態にした場合に限る。親シェルで export 済みの変数があると、同じ名前の値が子プロセスの環境に出うる。
 `sops edit` は使わない（編集の間、平文の一時ファイルができる）。
 
 ### 0. 関数を読み込む
@@ -71,6 +72,10 @@ export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
 set +x +H
 set +o history   # この bash では、貼り間違えた値も履歴に残さない
 unset HISTFILE
+# 値を持つ変数が親シェルで export 済みだと、値が子プロセスの環境に出る。あれば名前だけ出して消す（値は出さない）
+for n in DATABASE_URL DATABASE_URL_DIRECT JA JR INTERNAL OW T json src has v a b ts K; do
+  [ -z "${!n+x}" ] || { echo "解除: ${n}（親シェルで定義済み）" >&2; unset "$n"; }
+done
 APP=apps/fishing-app/secrets/secret.enc.yaml
 API=apps/fishing-api/secrets/secret.enc.yaml
 MIG=apps/fishing-api/secrets/migrate-secret.enc.yaml
@@ -143,7 +148,7 @@ check_url() {  # $1: 変数名  $2: pooled か direct。値は出さない
 make_api_secrets() (
   set -euo pipefail
   trap 'pbcopy < /dev/null' EXIT   # NG でも中断でも、クリップボードを消す
-  unset DATABASE_URL DATABASE_URL_DIRECT   # export 済みだと、読んだ値が子プロセスの環境に出る
+  unset DATABASE_URL DATABASE_URL_DIRECT   # 念のため。手順 0 で解除済み
   need_rule
   [ -f "$APP" ] || { echo "NG: $APP が無い（手順 A）" >&2; exit 1; }
   INTERNAL=$(get "$APP" INTERNAL_TOKEN_SECRET)
