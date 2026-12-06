@@ -1,0 +1,12 @@
+# 段3: スモークテストの Job（Flux の Kustomization fishing-app-smoke）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fishing
+resources:
+- job.yaml
+# PLACEHOLDER: FishingConditionsApp#555 の署名付きのタグと digest に差し替える（../README.md）。
+# app/ と pre-rollout/ の images と同じ値にする。
+images:
+- digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  name: ghcr.io/kazumadev619-dev/fishing-app
+  newTag: sha-0000000-0-0

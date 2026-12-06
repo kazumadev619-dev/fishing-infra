@@ -8,6 +8,7 @@ Pi の k3s に入れる Flux の定義。設計は fishing-infra#12、段0 の�
 | `flux-system/` | source-controller と kustomize-controller（v2.10.1）と、起動引数のパッチ |
 | `gitrepository.yaml` | GitRepository `fishing-infra`（main、資格情報なし） |
 | `fishing-app.yaml`、`fishing-api.yaml` | アプリごとの ServiceAccount（`flux-system`）と Role（`fishing`） |
+| `fishing-app-flux.yaml` | fishing-app（Next）の段 0〜3 の Flux の Kustomization（`kustomization.yaml` には入れない。[適用の手順](../../apps/fishing-app/README.md)） |
 | `test/` | 復号となりすましを確かめる一時的な定義 |
 
 ## 決めた名前（アプリの定義はこれに合わせる）
