@@ -242,23 +242,37 @@ kubectl patch kustomization <名前> -n flux-system --type merge -p '{"spec":{"s
 ### 5. クラスタの age 鍵
 
 **Pi**: 鍵を作る前に、`sops-age` を置く `flux-system` の Secret を誰が読めるかを確かめる。
-`list` と `watch` でも中身まで読めるので、3つとも調べる。
+`list` と `watch` でも中身まで読めるので、3つとも調べる。対象はすべての namespace の ServiceAccount で、
+`no` 以外の答えだけが出る。
 
 ```bash
-for ns_sa in $(kubectl get serviceaccounts -n monitoring -o name | sed 's#serviceaccount/#monitoring:#') \
-             flux-system:fishing-app flux-system:fishing-api; do
+kubectl get serviceaccounts -A -o jsonpath='{range .items[*]}{.metadata.namespace}:{.metadata.name}{"\n"}{end}' |
+while read -r sa; do
   for verb in get list watch; do
-    echo "$ns_sa $verb: $(kubectl auth can-i $verb secrets -n flux-system --as=system:serviceaccount:$ns_sa)"
+    r=$(kubectl auth can-i $verb secrets -n flux-system --as=system:serviceaccount:$sa </dev/null)
+    [ "$r" = no ] || echo "$sa $verb: $r"
   done
 done
 ```
 
-- `fishing-app` と `fishing-api` は、すべて `no` になる。`yes` があれば進めない。
-- 監視（k8s-monitoring 4.5.3 の既定）では、`k8s-monitoring-alloy-operator`、`k8s-monitoring-kube-state-metrics`、
-  `k8s-monitoring-alloy` が `yes` になる見込み（Pi では未確認）。
-- 判断: この3つは、今もクラスタの Secret を読める。`sops-age` を置くと、その鍵（`apps/` の過去と今後の暗号文を
-  復号できる）も読める範囲に入る。監視の基盤を信頼の範囲に含めるなら、そのまま進む。含めないなら、
-  監視の RBAC を絞る PR を先に入れる。
+出てよいのは次のものだけ。ほかの行（`fishing` の ServiceAccount など）やエラーが出たら進めない。
+
+- Flux: `flux-system` の `source-controller`、`kustomize-controller`
+- k3s の既定の部品（`kube-system`）: `traefik`、`helm-traefik`、`helm-traefik-crd`、`generic-garbage-collector`、
+  `namespace-controller`、`resourcequota-controller`（k3s v1.34.6 を手元で起動して確認。Pi では未確認）
+- 監視（`monitoring`、k8s-monitoring 4.5.3）: `k8s-monitoring-alloy-operator`、`k8s-monitoring-alloy`
+  （chart の描画からの見込み。Pi では未確認）。`kube-state-metrics` は手順 3 の適用後は出ない。
+
+Flux と k3s の部品はクラスタの土台なので、信頼の範囲に含める。監視は判断が要る。
+`k8s-monitoring-alloy-operator` は ClusterRole や ClusterRoleBinding も書き換えられる、実質 cluster-admin 相当の
+権限を持つ。Secret の読み取りだけを外しても境界にならない。次から選ぶ。
+
+- **A（推奨）: 監視を信頼の範囲に含めて進む。** 今でも operator は全権を持ち、監視はクラスタにある Secret の現物を
+  読める。`sops-age` を置いて増えるのは、公開リポジトリに残る `apps/` の暗号文（過去の値を含む）を
+  復号できることである。
+- **B: operator の権限を絞る PR を先に入れる。** operator の `ownNamespaceOnly` や `rbac.createClusterRoles` に加え、
+  Alloy の RBAC も変える。変更が大きく、絞った状態で監視が動くかは未検証。
+- **C: operator を使わない構成に移してから進む。** 監視の入れ直しになる。
 
 秘密鍵の作成と保管はオーナー。**Claude Code の `!` からは実行しない。** **Pi** の自分の端末で:
 
@@ -316,8 +330,15 @@ stringData:
 
 ```bash
 git switch main && git pull
-until kubectl -n flux-system get gitrepository fishing-infra -o jsonpath='{.status.artifact.revision}' \
-  | grep -q "$(git rev-parse HEAD)"; do sleep 10; done
+want=$(git rev-parse HEAD)
+for i in $(seq 30); do   # 最大で約5分
+  rev=$(kubectl -n flux-system get gitrepository fishing-infra -o jsonpath='{.status.artifact.revision}')
+  git fetch -q origin main   # 待つ間に main が進んでも判定できるようにする
+  git merge-base --is-ancestor "$want" "${rev##*:}" 2>/dev/null && break
+  sleep 10
+done
+git merge-base --is-ancestor "$want" "${rev##*:}" && echo 取り込み済み || echo 未取り込み
+# 「未取り込み」なら進めず、kubectl -n flux-system describe gitrepository fishing-infra を見る
 kubectl -n fishing create secret generic flux-test     # Role は create できないので先に作る
 kubectl apply -k clusters/pi/test
 kubectl -n flux-system wait kustomization/flux-test --for=condition=Ready --timeout=180s
