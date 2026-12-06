@@ -72,14 +72,14 @@ ADR-005 と #282。
 | 送るもの | 送り先 |
 |---|---|
 | ノードと Pod のメトリクス、redis_exporter、アプリの OTLP メトリクス、span metrics（`traces_span_metrics_*`） | Prometheus |
-| namespace `fishing` の Pod のログ、k8s イベント | Loki |
+| namespace `fishing`・`cloudflared`・`flux-system` の Pod のログ、k8s イベント | Loki |
 | アプリのトレース（Alloy の 4317 / 4318 で受ける） | OTLP gateway |
 
 `fishing` の ResourceQuota の外（`monitoring`）で動く。Alloy は requests 128Mi / limits 512Mi。
 5xx 割合のアラートのため、`manifests/monitoring/k8s-monitoring-values.yaml` で `applicationObservability.connectors.spanMetrics` を有効にし、`http.status_code` を次元に追加し、ヒストグラムのバケットは 4 つ（100ms・500ms・1s・5s）にしている。
 
 - ダッシュボード: [`manifests/monitoring/dashboards/`](manifests/monitoring/dashboards/README.md)（インフラ用 `fishing-trends-infra.json`、アプリ用 `fishing-app.json`）
-- アラート: [`manifests/monitoring/alerts/`](manifests/monitoring/alerts/README.md)（11 ルール、通知テンプレート、通知の振り分けと取り込み方）
+- アラート: [`manifests/monitoring/alerts/`](manifests/monitoring/alerts/README.md)（12 ルール、通知テンプレート、通知の振り分けと取り込み方）
 
 ### 初回の手順
 

@@ -66,7 +66,7 @@ clusterEvents:
 podLogsViaLoki:
   enabled: true
   collector: alloy
-  namespaces: [fishing]
+  namespaces: [fishing, cloudflared, flux-system]
 
 # redis_exporter など、k8s.grafana.com/scrape: "true" の注釈が付いた Pod を拾う
 annotationAutodiscovery:

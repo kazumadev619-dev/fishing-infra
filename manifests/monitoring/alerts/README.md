@@ -2,12 +2,14 @@
 
 Grafana Cloud（スタック `orangesushi3092`）に 2026-12-05 時点で入っていたアラート定義を書き出したもの。
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
+
+そのあと #14 で、cloudflared の namespace の移動と Flux の導入に合わせて定義を直した。**この変更は Grafana にまだ入れていない。** 入れたらこの段落を消す。
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
 | ファイル | 内容 |
 |---|---|
 | `fishing-app-alerts.yaml` | ルールグループ `fishing-app`（2 ルール） |
-| `fishing-infra-alerts.yaml` | ルールグループ `fishing-infra`（2 ルール） |
+| `fishing-infra-alerts.yaml` | ルールグループ `fishing-infra`（3 ルール） |
 | `fishing-service-alerts.yaml` | ルールグループ `fishing-service`（7 ルール） |
 | `template-fishing-ja.tmpl` | 通知テンプレート `fishing-ja` |
 | `notification-policy.json` | 通知ポリシー全体 |
@@ -15,7 +17,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 ## ルール一覧
 
-すべてフォルダ `fishing`、ラベル `service=fishing`、評価間隔 1分、No data は `OK`（`fishing-redis-down` だけ `Alerting`）、評価エラーは `Error`。
+すべてフォルダ `fishing`、ラベル `service=fishing`、評価間隔 1分、No data は `OK`（`fishing-redis-down` と `fishing-tunnel-down` だけ `Alerting`）、評価エラーは `Error`。
 「待ち」は条件を満たし続けてから発火するまでの時間（`for`）。
 
 | ルール（uid） | 何が起きたら鳴るか | 待ち | severity | 影響 |
@@ -25,10 +27,11 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 | `fishing-pi-no-data` | Pi（`cluster=fishing-pi`）のメモリのメトリクスが 3分間届かない | なし | critical | Pi が止まっていればサイトも開けない。Alloy だけの停止ならサイトは動くが、ほかのアラートが鳴らなくなる |
 | `fishing-cloud-usage-80` | Grafana Cloud の metrics・logs・traces のどれかが無料枠の 80% を超えた | なし | warning | サイトに影響はない。無料枠を超えるとデータが捨てられるか、課金が発生する |
 | `fishing-app-down` | `fishing-app` の利用可能な Pod が 0 | 2分 | critical | 利用者がサイトを開けない |
-| `fishing-tunnel-down` | `cloudflared` の利用可能な Pod が 0 | 2分 | critical | アプリが動いていても、インターネットから届かない |
+| `fishing-tunnel-down` | `cloudflared`（namespace `cloudflared`）の利用可能な Pod が 0、またはデータが無い | 2分 | critical | アプリが動いていても、インターネットから届かない |
 | `fishing-redis-down` | `redis_up` が 0、またはデータが無い | 2分 | warning | サイトは動くが表示が遅くなり、外部 API の呼び出しが増える |
-| `fishing-pod-restarting` | namespace `fishing` のコンテナが 15分で 3回以上再起動した | なし | warning | 再起動のあいだ、サイトが開けないかエラーになる |
+| `fishing-pod-restarting` | namespace `fishing`・`cloudflared`・`flux-system` のコンテナが 15分で 3回以上再起動した | なし | warning | 再起動のあいだ、サイトが開けないかエラーになる |
 | `fishing-memory-near-limit` | Pod のメモリが上限の 90% を超えた | 10分 | warning | 超えると OOMKilled になり、サイトが一時的に開けなくなる |
+| `fishing-flux-warning` | `flux-system` の Warning の k8s イベントが直近10分にある（Loki） | なし | warning | サイトは動くが、main の変更が適用されていない可能性がある |
 | `fishing-pi-disk-full` | Pi の `/` の使用率が 85% を超えた | 15分 | warning | いっぱいになると Pod の起動やログの書き込みができず、サイトが止まる |
 | `fishing-pi-memory-low` | Pi の使えるメモリが 10% を切った | 10分 | warning | Pod が止められたり、Pi 全体が遅くなったりする |
 
@@ -39,6 +42,8 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 - No data が `OK` のルールは、メトリクス自体が無くなると鳴らない。Pi か Alloy 全体の停止は `fishing-pi-no-data` が拾う。
 - `fishing-redis-down` は、Redis の Pod が無くなってサイドカーの redis_exporter も止まった場合に鳴るよう、No data を `Alerting` にしている。
   そのため、Pi や Alloy の停止などで `redis_up` が届かないだけでも鳴る。
+- `fishing-tunnel-down` も、namespace の指定漏れや Deployment の削除に気づけるように No data を `Alerting` にしている。Pi や Alloy の停止でも鳴る。
+- `fishing-flux-warning` は Flux の導入前は鳴らない。Warning が出続けないと10分で解決になる。
 - ADR-005 は「データが5分届かない」だが、今の設定は 3分。
 - 新しくできた系列の最初の値は `rate` / `increase` では 0 になるため、`fishing-app` の式は
   `(m unless m offset <窓>) or increase(m[<窓>])` の形で数える。窓を過ぎると 0 に戻るので、待ちは 1分にしている。
@@ -103,13 +108,13 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 
 1. 画面でフォルダ `fishing` を作る。
 2. データソース UID を確かめる（Connections → Data sources で開き、URL の末尾）。
-   Prometheus は `grafanacloud-prom`、使用量は `grafanacloud-usage` のデータソース。
+   Prometheus は `grafanacloud-prom`、Loki は `grafanacloud-…-logs`、使用量は `grafanacloud-usage` のデータソース。
 3. Alerting のルールを書き込める Service account token を作る。
 4. このディレクトリで、自分のターミナル（bash か zsh）から次を実行する。`ruby` と `jq` が要る。
 
 ```bash
 export GRAFANA_URL=https://orangesushi3092.grafana.net   # 別のスタックなら直す
-export DS_PROMETHEUS='ここに Prometheus の UID' DS_USAGE='ここに使用量の UID'
+export DS_PROMETHEUS='ここに Prometheus の UID' DS_USAGE='ここに使用量の UID' DS_LOKI='ここに Loki の UID'
 printf 'Grafana token: '; read -rs TOKEN; echo
 auth() { printf 'Authorization: Bearer %s\n' "$TOKEN"; }   # 引数に token を出さない
 
@@ -117,7 +122,7 @@ FOLDER_UID=$(auth | curl -fsS -H @- "$GRAFANA_URL/api/folders" | jq -r '.[] | se
 
 for g in app infra service; do
   [ -n "$FOLDER_UID" ] || { echo "フォルダ fishing が見つからない（FOLDER_UID が空）。画面でフォルダを作ったか確かめる"; break; }
-  sed -e "s/\${DS_PROMETHEUS}/$DS_PROMETHEUS/g" -e "s/\${DS_USAGE}/$DS_USAGE/g" "fishing-$g-alerts.yaml" |
+  sed -e "s/\${DS_PROMETHEUS}/$DS_PROMETHEUS/g" -e "s/\${DS_USAGE}/$DS_USAGE/g" -e "s/\${DS_LOKI}/$DS_LOKI/g" "fishing-$g-alerts.yaml" |
     ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' |
     jq --arg f "$FOLDER_UID" '.groups[0] | .name as $n | {title: $n, folderUid: $f, interval: 60,
         rules: [.rules[] | . + {orgID: 1, folderUID: $f, ruleGroup: $n, for: (.for // "0s")}]}' > "/tmp/fishing-$g.json"
@@ -136,7 +141,7 @@ unset TOKEN
 
 ### 5. 確認
 
-1. Alerting → Alert rules で、フォルダ `fishing` に 11 ルールがあり、health が ok であることを見る。
+1. Alerting → Alert rules で、フォルダ `fishing` に 12 ルールがあり、health が ok であることを見る。
 2. 通知を試すときは、必ず発火する一時的なルール（`service=fishing` 付き）を作り、`#fishing-alerts` に届いたら消す。
 
 2026-12-05 には、一時的なルールで `#fishing-alerts` に届くことを確かめた記録が #6 にある。
