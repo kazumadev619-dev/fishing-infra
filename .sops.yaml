@@ -1,6 +1,16 @@
 # path_regex はこのファイルのあるディレクトリからの相対パスにマッチする
+# recipient は開発者鍵・CI 鍵・recovery 鍵の3つ
 creation_rules:
-  - path_regex: .*secret.*\.ya?ml$
+  - path_regex: ^apps/.*secret[^/]*\.enc\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    age: >-
+      age1wwpnls59pm7a542w3s4le2sgrcqpvtxtchxumdl4qhwph4xu25wqpqjxpn,
+      age1uugu7jllxc3lpfzn96wm0kylr0v5m5a0adtg25yst5nn5e3muyssrcyys3,
+      age1zceu69h4tgp7q0c0mk0fmngqcakvsmryentu8pwwn5wpvt83j58q9276em
+  # manifests/ の下で、ファイル名（パスの最後）に secret を含むものだけに当てる。
+  # apps/ の下のファイルはこのルールに落とさない。apps/ 用のルール（クラスタの鍵）が無い間や、
+  # 名前が合わないときは、sops がエラーになる（clusters/pi/README.md の手順 5）
+  - path_regex: ^manifests/.*secret[^/]*\.ya?ml$
     encrypted_regex: ^(data|stringData)$
     age: >-
       age1wwpnls59pm7a542w3s4le2sgrcqpvtxtchxumdl4qhwph4xu25wqpqjxpn,

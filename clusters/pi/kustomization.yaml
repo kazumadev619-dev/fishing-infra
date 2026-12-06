@@ -1,0 +1,7 @@
+# flux-system/ を適用して CRD ができたあとに適用する（README.md）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gitrepository.yaml
+  - fishing-app.yaml
+  - fishing-api.yaml
