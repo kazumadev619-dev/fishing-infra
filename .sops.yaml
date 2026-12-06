@@ -1,4 +1,5 @@
 # path_regex はこのファイルのあるディレクトリからの相対パスにマッチする
+# recipient は開発者鍵・CI 鍵・recovery 鍵の3つ
 creation_rules:
   - path_regex: .*secret.*\.ya?ml$
     encrypted_regex: ^(data|stringData)$

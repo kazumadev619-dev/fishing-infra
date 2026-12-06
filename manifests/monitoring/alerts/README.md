@@ -4,35 +4,9 @@ Grafana Cloud（スタック `orangesushi3092`）に 2026-12-05 時点で入っ�
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
-| ファイル | 内容 |
-|---|---|
-| `fishing-app-alerts.yaml` | ルールグループ `fishing-app`（2 ルール） |
-| `fishing-infra-alerts.yaml` | ルールグループ `fishing-infra`（2 ルール） |
-| `fishing-service-alerts.yaml` | ルールグループ `fishing-service`（7 ルール） |
-| `template-fishing-ja.tmpl` | 通知テンプレート `fishing-ja` |
-| `notification-policy.json` | 通知ポリシー全体 |
-| `contact-point-slack-fishing-alerts.json` | Contact point の設定（Webhook の URL は含まない） |
+## ルール
 
-## ルール一覧
-
-すべてフォルダ `fishing`、ラベル `service=fishing`、評価間隔 1分、No data は `OK`（`fishing-redis-down` だけ `Alerting`）、評価エラーは `Error`。
-「待ち」は条件を満たし続けてから発火するまでの時間（`for`）。
-
-| ルール（uid） | 何が起きたら鳴るか | 待ち | severity | 影響 |
-|---|---|---|---|---|
-| `fishing-app-5xx-rate` | 直近5分の 5xx の割合が 5% を超えた | 1分 | なし | 一部の利用者に、エラー画面や「データを取得できません」が出る |
-| `fishing-app-upstream-error-rate` | 直近10分の外部 API のエラー率が、いずれかの接続先で 20% を超えた | 1分 | なし | 天気・潮汐・地点検索の一部が表示されないか、エラーになる（キャッシュに残る分は出る） |
-| `fishing-pi-no-data` | Pi（`cluster=fishing-pi`）のメモリのメトリクスが 3分間届かない | なし | critical | Pi が止まっていればサイトも開けない。Alloy だけの停止ならサイトは動くが、ほかのアラートが鳴らなくなる |
-| `fishing-cloud-usage-80` | Grafana Cloud の metrics・logs・traces のどれかが無料枠の 80% を超えた | なし | warning | サイトに影響はない。無料枠を超えるとデータが捨てられるか、課金が発生する |
-| `fishing-app-down` | `fishing-app` の利用可能な Pod が 0 | 2分 | critical | 利用者がサイトを開けない |
-| `fishing-tunnel-down` | `cloudflared` の利用可能な Pod が 0 | 2分 | critical | アプリが動いていても、インターネットから届かない |
-| `fishing-redis-down` | `redis_up` が 0、またはデータが無い | 2分 | warning | サイトは動くが表示が遅くなり、外部 API の呼び出しが増える |
-| `fishing-pod-restarting` | namespace `fishing` のコンテナが 15分で 3回以上再起動した | なし | warning | 再起動のあいだ、サイトが開けないかエラーになる |
-| `fishing-memory-near-limit` | Pod のメモリが上限の 90% を超えた | 10分 | warning | 超えると OOMKilled になり、サイトが一時的に開けなくなる |
-| `fishing-pi-disk-full` | Pi の `/` の使用率が 85% を超えた | 15分 | warning | いっぱいになると Pod の起動やログの書き込みができず、サイトが止まる |
-| `fishing-pi-memory-low` | Pi の使えるメモリが 10% を切った | 10分 | warning | Pod が止められたり、Pi 全体が遅くなったりする |
-
-対応の手順は各ルールの `annotations.action` にあり、通知にも載る。
+ルールは `fishing-*-alerts.yaml`。対応の手順は各ルールの `annotations.action` にあり、通知にも載る。
 
 ### 限界
 
@@ -46,26 +20,15 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 ## 通知の振り分け
 
-| ポリシー | 条件 | 通知先 | まとめ方 |
-|---|---|---|---|
-| Default | ほかに当たらないもの | `empty`（どこにも送らない） | `grafana_folder`, `alertname` |
-| 子ルート | `service = fishing` | `slack-fishing-alerts`（Slack の `#fishing-alerts`） | 同上。Group wait 10秒、Group interval 5分、Repeat interval 4時間 |
+`notification-policy.json` が通知ポリシー全体。Default はどこにも送らず、`service = fishing` だけを Slack に送る。
 
 **Default を Slack に向けない。** Grafana Cloud が最初から入れている約640件のルールまで Slack に流れる。
-新しいルールには必ず `service=fishing` を付ける。
-
-## 通知テンプレート
-
-`template-fishing-ja.tmpl` は次の2つを定義する。
-
-- `fishing-ja.title`: 【発生】か【解決】とルール名
-- `fishing-ja.text`: 状態、概要、詳細、影響、対応、開始と解決の時刻（日本時間）、ダッシュボード `fishing-app` へのリンク
 
 ## 取り込み方
 
 作り直すときや、別のスタックに入れるときの手順。順番は テンプレート → Contact point → 通知ポリシー → ルール。
 
-**この節の手順は実際の Grafana では試していない。** 確かめたのは、YAML から API 用の JSON への変換が手元で動くことだけ。
+**この節の手順は実際の Grafana では試していない。** 確かめたのは、スクリプトを偽の `curl` で流すテストだけ。
 
 次の2つの方法は使えない。
 
@@ -94,7 +57,7 @@ Alerting → Contact points → Notification Templates → New notification temp
 
 ### 3. 通知ポリシー
 
-Alerting → Notification policies で、Default policy は変えずに子のポリシーを1つ足し、上の表の値を入れる。
+Alerting → Notification policies で、Default policy は変えずに子のポリシーを1つ足し、`notification-policy.json` の子ルートの値を入れる。
 
 `notification-policy.json` は API の形式だが、`PUT /api/v1/provisioning/policies` は
 **ポリシー全体を置き換える**。別の子ルートがあると消えるので、画面で足すほうを使う。
@@ -105,38 +68,15 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 2. データソース UID を確かめる（Connections → Data sources で開き、URL の末尾）。
    Prometheus は `grafanacloud-prom`、使用量は `grafanacloud-usage` のデータソース。
 3. Alerting のルールを書き込める Service account token を作る。
-4. このディレクトリで、自分のターミナル（bash か zsh）から次を実行する。`ruby` と `jq` が要る。
+4. 自分のターミナルで次を実行し、聞かれたら token を貼る。`ruby` と `jq` が要る。
 
 ```bash
-export GRAFANA_URL=https://orangesushi3092.grafana.net   # 別のスタックなら直す
-export DS_PROMETHEUS='ここに Prometheus の UID' DS_USAGE='ここに使用量の UID'
-printf 'Grafana token: '; read -rs TOKEN; echo
-auth() { printf 'Authorization: Bearer %s\n' "$TOKEN"; }   # 引数に token を出さない
-
-FOLDER_UID=$(auth | curl -fsS -H @- "$GRAFANA_URL/api/folders" | jq -r '.[] | select(.title=="fishing") | .uid')
-
-for g in app infra service; do
-  [ -n "$FOLDER_UID" ] || { echo "フォルダ fishing が見つからない（FOLDER_UID が空）。画面でフォルダを作ったか確かめる"; break; }
-  sed -e "s/\${DS_PROMETHEUS}/$DS_PROMETHEUS/g" -e "s/\${DS_USAGE}/$DS_USAGE/g" "fishing-$g-alerts.yaml" |
-    ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' |
-    jq --arg f "$FOLDER_UID" '.groups[0] | .name as $n | {title: $n, folderUid: $f, interval: 60,
-        rules: [.rules[] | . + {orgID: 1, folderUID: $f, ruleGroup: $n, for: (.for // "0s")}]}' > "/tmp/fishing-$g.json"
-  auth | curl -fsS -X PUT -H @- -H 'Content-Type: application/json' -H 'X-Disable-Provenance: true' \
-    --data-binary "@/tmp/fishing-$g.json" \
-    "$GRAFANA_URL/api/v1/provisioning/folder/$FOLDER_UID/rule-groups/fishing-$g" > /dev/null && echo "fishing-$g OK"
-done
-rm -f /tmp/fishing-{app,infra,service}.json
-unset TOKEN
+DS_PROMETHEUS=<UID> DS_USAGE=<UID> ./scripts/import-grafana-alerts.sh   # 別のスタックなら GRAFANA_URL も
 ```
 
 - `PUT` はルールグループを丸ごと置き換える。画面で足したルールがあると消えるので、先に書き出して比べる。
-- `X-Disable-Provenance: true` を付けると、取り込んだあとも画面で編集できる。
-- `interval: 60` は YAML の `1m` に当たる。評価間隔を変えたら、ここも直す。
-- 画面から1つずつ手で作ることもできる（式、しきい値、待ち、ラベル、annotations を YAML から写す）。
 
 ### 5. 確認
 
-1. Alerting → Alert rules で、フォルダ `fishing` に 11 ルールがあり、health が ok であることを見る。
+1. Alerting → Alert rules で、フォルダ `fishing` に YAML のルールがそろい、health が ok であることを見る。
 2. 通知を試すときは、必ず発火する一時的なルール（`service=fishing` 付き）を作り、`#fishing-alerts` に届いたら消す。
-
-2026-12-05 には、一時的なルールで `#fishing-alerts` に届くことを確かめた記録が #6 にある。

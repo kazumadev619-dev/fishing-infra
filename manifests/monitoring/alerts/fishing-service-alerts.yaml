@@ -1,6 +1,6 @@
 # Grafana Cloud のルールグループ fishing-service（2026-12-05 に書き出した状態）
 # ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage のデータソース UID に置き換えて使う。
-# 取り込み方と各ルールの説明は README.md。
+# 取り込み方は README.md。
 apiVersion: 1
 groups:
     - orgId: 1

@@ -3,6 +3,7 @@
 # Pi 上で実行する。冪等（helm upgrade --install）。CI からは実行しない。
 # 前提: manifests/monitoring/secret.enc.yaml（Grafana Cloud のトークン）が作成済み。
 set -euo pipefail
+[ -z "${CI:-}" ] || { echo "CI からは実行しない" >&2; exit 1; }
 
 cd "$(dirname "$0")/.."
 
@@ -28,3 +29,6 @@ helm upgrade --install k8s-monitoring oci://ghcr.io/grafana/helm-charts/k8s-moni
   --wait --timeout 10m
 
 kubectl -n monitoring get pods
+
+# redis_exporter のサイドカーは redis の Deployment の側にある
+echo "==> 初回は ./bootstrap.sh も流す（redis_exporter を入れる redis Deployment の更新）"

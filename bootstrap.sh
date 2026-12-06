@@ -3,6 +3,7 @@
 # Pi 上で実行する。冪等。CI からは実行しない（cloudflared を壊すと
 # クラスタへの到達性そのものを失うため、常に手元から適用する）。
 set -euo pipefail
+[ -z "${CI:-}" ] || { echo "CI からは実行しない" >&2; exit 1; }
 
 cd "$(dirname "$0")"
 
