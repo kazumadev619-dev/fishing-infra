@@ -1,7 +1,7 @@
 # fishing-infra
 
 Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）と
-`Fishing-api`（Go・Stage 5 以降）が共有する基盤を管理するリポジトリ。
+`Fishing-api`（Go・段3 以降）が共有する基盤を管理するリポジトリ。
 
 ## このリポジトリが所有するもの
 
@@ -12,10 +12,13 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 - LimitRange / ResourceQuota / PriorityClass
 - 監視の収集基盤（namespace `monitoring`。Alloy / node-exporter / kube-state-metrics を Grafana Cloud へ）
 
+- fishing-api の定義（[`apps/fishing-api/`](apps/fishing-api/README.md)。Flux で適用する。準備中）
+
 ## アプリリポジトリが所有してはいけないもの
 
-上記すべて。アプリリポジトリは自分の Deployment / Service / Ingress /
-ConfigMap / Secret / Job のみを持つ。
+上記すべて。FishingConditionsApp は自分の Deployment / Service / Ingress /
+ConfigMap / Secret / Job のみを持つ。Fishing-api はマニフェストを持たず、CI はイメージの
+build、push、署名だけをする。
 
 ## アプリリポジトリへの契約
 
@@ -24,8 +27,8 @@ ConfigMap / Secret / Job のみを持つ。
 | 1 | namespace | `fishing` |
 | 2 | Redis | `redis.fishing.svc.cluster.local:6379`。**キー空間は論理 DB で分離する**（Next = DB 0、Go = DB 1）。アプリ内のキー接頭辞は各リポジトリの裁量 |
 | 3 | Ingress | `ingressClassName: traefik` |
-| 4 | DB スキーマ所有者 | **Prisma（FishingConditionsApp）が唯一の DDL 所有者**。Go は DDL を打たず `pg_dump --schema-only` から `schema.sql` を生成する |
-| 5 | URL パス | `/api/auth/*` は常に Next。Go は `/api/v1/*`。`/healthz` は Next。`/*` は Next |
+| 4 | DB スキーマ所有者 | **Go（Fishing-api の goose の migration）が唯一の DDL 所有者**。Next は Prisma の migration を止め、`prisma db pull` で追従する（[ADR 0007](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/adr/0007-schema-ownership-goose.md)）。切り替えが終わるまでは Prisma が DDL を流すので、両方から変更しない |
+| 5 | URL パス | Ingress は `/*` をすべて Next に向ける。ブラウザは Go を直接呼ばず、Next の Route Handler がクラスタ内の `http://fishing-api.fishing.svc.cluster.local` に中継する（[ADR 0006](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/adr/0006-incremental-migration-via-nextjs-bff.md)） |
 | 6 | リソース予算 | 下の配分表のとおり |
 
 ## リソース予算（namespace: fishing）
@@ -33,7 +36,8 @@ ConfigMap / Secret / Job のみを持つ。
 | ワークロード | requests.memory | limits.memory | 所有リポジトリ |
 |-------------|-----------------|---------------|---------------|
 | fishing-app（Next.js） | 256Mi | 512Mi | FishingConditionsApp |
-| fishing-api（Go・Stage 5） | 128Mi | 256Mi | Fishing-api |
+| fishing-api（Go・段3） | 128Mi | 256Mi | fishing-infra |
+| fishing-api-db-migrate（deploy 中の Job） | 64Mi | 128Mi | fishing-infra |
 | redis | 64Mi | 128Mi | fishing-infra |
 | redis-exporter（redis Pod のサイドカー） | 16Mi | 32Mi | fishing-infra |
 | cloudflared | 64Mi | 128Mi | fishing-infra |
