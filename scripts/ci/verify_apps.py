@@ -12,6 +12,8 @@ from pathlib import Path
 
 import yaml
 
+# plugin の設定はその場にも書けて、中から何でも読みにいける。アプリでは使わないので禁止する
+PLUGIN_FIELDS = ("generators", "transformers", "validators")
 ISSUER = "https://token.actions.githubusercontent.com"
 ANNOTATION = "fishing-infra/secret-lastmodified"
 REGISTRY = "ghcr.io/kazumadev619-dev/"
@@ -111,20 +113,21 @@ def check_secrets(docs, where):
 
 
 def local_refs(kustomization):
-    """kustomization が読みにいく先をすべて返す。中身をその場に書いた値（複数行）は除く。"""
+    """kustomization が読みにいく先をすべて返す。"""
     refs = []
     for field in ("resources", "components", "bases", "patches", "patchesJson6902",
-                  "patchesStrategicMerge", "replacements", "crds", "configurations",
-                  "generators", "transformers", "validators"):
+                  "patchesStrategicMerge", "replacements", "crds", "configurations"):
         for item in kustomization.get(field) or []:
-            refs.append(item.get("path") if isinstance(item, dict) else item)
+            # patchesStrategicMerge だけは、パスの代わりに中身（複数行）を書ける
+            if not (field == "patchesStrategicMerge" and "\n" in str(item)):
+                refs.append(item.get("path") if isinstance(item, dict) else item)
     refs.append((kustomization.get("openapi") or {}).get("path"))
     for field in ("configMapGenerator", "secretGenerator"):
         for generator in kustomization.get(field) or []:
             refs += generator.get("envs") or []
             refs.append(generator.get("env"))
             refs += [str(f).split("=", 1)[-1] for f in generator.get("files") or []]
-    return [str(r) for r in refs if r and "\n" not in str(r)]
+    return [str(r) for r in refs if r]
 
 
 def check_remote(root, directories):
@@ -145,12 +148,13 @@ def check_remote(root, directories):
             except (yaml.YAMLError, UnicodeDecodeError):
                 errors.append(f"{where}: YAML として読めない")
                 continue
+            errors += [f"{where}: {f} は使えない" for d in docs for f in PLUGIN_FIELDS if d.get(f)]
             for ref in (r for d in docs for r in local_refs(d)):
                 target = directory / ref
                 # kustomize は同じ名前のローカルがあっても、github.com/ などを先にリモートと読む
                 if (":" in ref or ref.lower().startswith("github.com/") or not target.exists()
                         or not target.resolve().is_relative_to(root.resolve())):
-                    errors.append(f"{where}: リモートの参照か、リポジトリに無いパス {ref}")
+                    errors.append(f"{where}: リモートの参照か、リポジトリに無いパス {ref!r}")
                 elif target.is_dir():
                     queue.append(target)
     return errors

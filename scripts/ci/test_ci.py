@@ -231,8 +231,7 @@ class Verify(Base):
     def test_remote_or_outside_refs_fail_in_every_field(self):
         (self.tmp / "outside.yaml").write_text("a: 1\n")
         for ref in ("github.com/o/r", "git@example.test:o/r", "../missing", "../../../../outside.yaml"):
-            for body in (f"generators:\n  - {ref}\n", f"transformers:\n  - {ref}\n",
-                         f"validators:\n  - {ref}\n", f"crds:\n  - {ref}\n",
+            for body in (f"crds:\n  - {ref}\n",
                          f"patchesStrategicMerge:\n  - {ref}\n", f"configurations:\n  - {ref}\n",
                          f"patches:\n  - path: {ref}\n", f"replacements:\n  - path: {ref}\n",
                          f"openapi:\n  path: {ref}\n",
@@ -242,6 +241,25 @@ class Verify(Base):
                     out = self.errors({"apps/fishing-app/x/kustomization.yaml": body})
                     self.assertIn("リモートの参照", out)
                     self.assertNotIn("kustomize build", out)
+
+    def test_plugin_fields_are_rejected(self):
+        inline = "  - |-\n    kind: ConfigMapGenerator\n    envs: [https://example.test/e]\n"
+        for field in ("generators", "transformers", "validators"):
+            for item in (inline, "  - local.yaml\n"):
+                with self.subTest(field=field, item=item):
+                    out = self.errors({"apps/fishing-app/x/kustomization.yaml": f"{field}:\n{item}",
+                                       "apps/fishing-app/x/local.yaml": "a: 1\n"})
+                    self.assertIn(f"{field} は使えない", out)
+                    self.assertNotIn("kustomize build", out)
+
+    def test_multiline_path_is_not_skipped(self):
+        value = '"https://example.test/a\\nb"'
+        for body in (f"resources:\n  - {value}\n", f"openapi:\n  path: {value}\n",
+                     f"patches:\n  - path: {value}\n",
+                     f"configMapGenerator:\n  - name: c\n    envs: [{value}]\n"):
+            with self.subTest(body=body):
+                out = self.errors({"apps/fishing-app/x/kustomization.yaml": body})
+                self.assertIn("リモートの参照", out)
 
     def test_inline_patch_is_not_treated_as_a_path(self):
         out = self.errors({"apps/fishing-app/x/kustomization.yaml":

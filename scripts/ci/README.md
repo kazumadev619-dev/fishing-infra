@@ -18,6 +18,7 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 - `apps/` と `*.enc.yaml` の Secret が SOPS で暗号化されている
 - `apps/` の YAML があるディレクトリに `kustomization.yaml` がある（`apps/<名前>/flux/` は除く）
 - kustomization がファイルやディレクトリを指す欄は、すべてリポジトリの中の実在するパス（リモートの参照は無い）。
+  `generators`、`transformers`、`validators` は使えない。
   クラスタ側でも kustomize-controller に `--no-remote-bases=true` を付ける（fishing-infra#14 の担当）
 - 各段の `kustomize build` の出力が kubeconform を通る
 - 出力のすべてのイメージが、digest 固定で、`verify_apps.py` の `APPS` の名前と署名者の組に合い、`cosign verify` が通る
