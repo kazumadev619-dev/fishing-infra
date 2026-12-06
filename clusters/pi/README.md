@@ -261,41 +261,62 @@ kubectl patch kustomization <名前> -n flux-system --type merge -p '{"spec":{"s
 [`k8s-monitoring-values.yaml`](../../manifests/monitoring/k8s-monitoring-values.yaml) で、operator を `monitoring` の中だけの Role にし、
 Alloy の権限からクラスタ全体の Secret と ConfigMap の読み取りを外した（`monitoring` の中だけ読める）。
 
-**この変更が絞るのは、API 経由の Secret の読み取りだけである。** `monitoring` は PSA privileged で、operator はそこに
-ワークロードを作れる。Pi は1台なので、ノードを通じて境界を越えうる点は残る。完全に塞ぐには案 C（operator を使わない構成）が要る。
-このまま受け入れる（A）か、C に進むかは、オーナーが決める。
+**この変更が絞るのは、API 経由の Secret の読み取りだけである。** `monitoring` に残る権限（クラスタ全体には効かない）:
+
+- operator（Role `k8s-monitoring-alloy-operator`）: Secret の読み書き、Deployment・DaemonSet・StatefulSet の作成と更新、Role・RoleBinding の bind と escalate
+- `monitoring` は PSA privileged で、operator はそこにワークロードを作れる。Pi は1台なので、ノードを通じて境界を越えうる点は残る
+
+operator を外す構成に移れば、operator 経由でそうしたワークロードを作られる経路は塞げる。ただし node-exporter や Alloy 自体も、
+ホストの資源に触れる権限で同じノードに残る。この構成のまま運用するか、operator を外す構成に移るかは、オーナーが決める。
 
 **適用は Pi でオーナーが行う。** helm の更新で operator と Alloy が作り直され、メトリクス・ログ・イベントの収集が
 数分止まることがある。アプリをデプロイしていない時間に行う。
 
-収集が止まると、データが無いときに鳴るアラート（`fishing-tunnel-down`、`fishing-redis-down`）が誤って鳴りうる。
+収集が止まると、データが無いときに鳴るアラート（`fishing-tunnel-down`、`fishing-redis-down`）が誤って鳴りうる。3分以上の欠測では、`fishing-pi-no-data`（critical）も鳴りうる。
 適用中に Slack に出ても慌てない。作業のあと、収集が戻れば解消する。気になるなら、先に Grafana で silence をかける。
 
 #27 をマージしたあと、**Pi** で `git switch main && git pull`。
 
 1. `./scripts/install-monitoring.sh`。失敗したら 2 に進まず、下の戻し方へ。
-2. `kubectl get clusterrolebinding k8s-monitoring-alloy-scoped` が在ることを確かめる。無ければ 3 に進まない（古い権限を消すと、Alloy が権限を失う）。
-3. 古い Alloy の権限を消す。operator は新しい構成ではクラスタの権限を消せないので、手で消す（消す前は、古い権限が残っていて絞れていない）。
+2. 新しい権限が4つとも在ることを確かめる。1つでも無ければ 3 に進まない（古い権限を消すと、Alloy が権限を失う）。
 
    ```bash
-   kubectl delete clusterrolebinding k8s-monitoring-alloy
-   kubectl delete clusterrole k8s-monitoring-alloy
+   kubectl get clusterrole/k8s-monitoring-alloy-scoped clusterrolebinding/k8s-monitoring-alloy-scoped
+   kubectl -n monitoring get role/k8s-monitoring-alloy-secrets rolebinding/k8s-monitoring-alloy-secrets
    ```
 
-4. `kubectl -n monitoring get pods` がすべて Running。`k8s-monitoring-alloy-scoped` の ClusterRole が残り、`k8s-monitoring-alloy`（`-scoped` なし）が無い。
+3. 古い Alloy の権限を消す。operator は新しい構成ではクラスタの権限を消せないので、手で消す
+   （消す前は、古い権限が残っていて絞れていない）。既に無ければ、そのまま進んでよい。
+
+   ```bash
+   kubectl delete clusterrolebinding k8s-monitoring-alloy --ignore-not-found
+   kubectl delete clusterrole k8s-monitoring-alloy --ignore-not-found
+   ```
+
+4. `kubectl -n monitoring get pods` がすべて Running。古い権限が無いことを一括で確かめる。
+   出る名前は `k8s-monitoring-alloy-scoped` と `k8s-monitoring-kube-state-metrics` だけ。
+
+   ```bash
+   kubectl get clusterrole,clusterrolebinding | grep k8s-monitoring
+   ```
+
 5. Pod が Running でも、権限が足りずに止まっていることがある。次を確かめる。
-   - `kubectl -n monitoring logs deploy/k8s-monitoring-alloy-operator` と `kubectl -n monitoring logs ds/k8s-monitoring-alloy -c alloy` に `forbidden` が無い。
-     `kubectl -n monitoring get alloy k8s-monitoring-alloy -o jsonpath='{.status}'` が成功している。
+   - 更新の途中は、新しい operator のログの先頭に `forbidden` が残りうる（古い権限を消せずに出る）。
+     3 のあとに出た分だけを見る: `kubectl -n monitoring logs deploy/k8s-monitoring-alloy-operator --since=5m` と
+     `kubectl -n monitoring logs ds/k8s-monitoring-alloy -c alloy --since=5m` に `forbidden` が無い。
+   - `kubectl -n monitoring get alloy k8s-monitoring-alloy -o jsonpath='{.status}'` が失敗を示していない。
    - この下の `can-i` の確認を流し、`monitoring` の ServiceAccount が出ない。
 6. Grafana で、収集が従来どおり届いていること（数分待つ）。手元の k3s では、トークンがダミーで送信は確かめられず、node-exporter も動かせなかった。
    - メトリクス: node-exporter（`node_*`）、kube-state-metrics（`kube_*`）、kubelet・cAdvisor（`container_*`）
    - 注釈で拾う redis_exporter（`redis_up`）
-   - アプリの OTLP のトレースと、`traces_span_metrics_*`（5xx のアラートが使う）
+   - アプリの OTLP のトレースと、`traces_span_metrics_*`（5xx のアラートが使う）、`fishing_upstream_request_duration_seconds_count`
    - ログ: `fishing` に加えて、`cloudflared` と `flux-system`
    - イベント、アラート（[アラートの README](../../manifests/monitoring/alerts/README.md)）。誤報が収まっていること
 
 戻し方: PR を revert して main を取り直し、`./scripts/install-monitoring.sh`。operator が ClusterRole を持つ構成に戻る。
 `k8s-monitoring-alloy-scoped` が残れば `kubectl delete clusterrolebinding,clusterrole k8s-monitoring-alloy-scoped`。
+`monitoring` の Role と RoleBinding も残れば `kubectl -n monitoring delete rolebinding,role k8s-monitoring-alloy-secrets`
+（`kubectl -n monitoring get rolebinding,role k8s-monitoring-alloy-secrets` で残りを確かめる）。
 
 #### 読める ServiceAccount の確認
 
@@ -318,7 +339,7 @@ done
 - Flux: `flux-system` の `source-controller`、`kustomize-controller`
 - k3s の既定の部品（`kube-system`）: `traefik`、`helm-traefik`、`helm-traefik-crd`、`generic-garbage-collector`、
   `namespace-controller`、`resourcequota-controller`（k3s v1.34.6 を手元で起動して確認。Pi では未確認）
-- 監視（`monitoring`）は出ない。出たら、上の「監視の権限を絞る」を済ませていない。出なくても、`monitoring` の operator 経由の道は残る（上の節）。
+- 監視（`monitoring`）は出ない。出たら、上の「監視の権限を絞る」を済ませていない。出なくても、`monitoring` に残る権限がある（上の節）。
 
 #### 鍵の作成
 
