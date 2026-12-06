@@ -160,6 +160,11 @@ class Verify(Base):
         out = self.errors({"apps/fishing-app/pre/job.yaml": workload("Job", "migrate", MIG, extra=init)})
         self.assertIn("許されていないイメージ", out)
 
+    def test_image_volume_is_checked(self):
+        vol = f"      volumes:\n        - name: v\n          image:\n            reference: docker.io/x@{D1}\n"
+        out = self.errors({"apps/fishing-app/pre/job.yaml": workload("Job", "migrate", MIG, extra=vol)})
+        self.assertIn("許されていないイメージ", out)
+
     def test_unknown_app_with_image_fails(self):
         out = self.errors({
             "apps/other/kustomization.yaml": kustomization(["job.yaml"]),

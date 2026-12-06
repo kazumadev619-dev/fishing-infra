@@ -58,6 +58,10 @@ def images_in(docs):
             for container in node.get(key) or []:
                 if isinstance(container, dict):
                     yield container.get("image", "")
+        # ImageVolume（volumes[].image.reference）もイメージを取ってくる
+        for volume in node.get("volumes") or []:
+            if isinstance(volume, dict) and "image" in volume:
+                yield (volume["image"] or {}).get("reference", "")
 
 
 def repo_of(ref):
