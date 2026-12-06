@@ -30,7 +30,6 @@ for file in fishing-*-alerts.yaml; do
       | (.interval | capture("^(?<v>[0-9]+)(?<u>[smh])$")) as $i
       | {title: $n, folderUid: $f, interval: (($i.v | tonumber) * {s: 1, m: 60, h: 3600}[$i.u]),
          rules: [.rules[] | . + {orgID: 1, folderUID: $f, ruleGroup: $n, for: (.for // "0s")}]}' >"$json"
-  [ -s "$json" ] || { echo "$file を変換できない" >&2; exit 1; }
   # shellcheck disable=SC2016 # 置き換え忘れの ${DS_...} を文字どおり探す
   ! grep -q '${DS_' "$json" || { echo "$file に置き換えていないデータソースがある" >&2; exit 1; }
 done

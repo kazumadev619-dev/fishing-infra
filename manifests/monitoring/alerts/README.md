@@ -71,8 +71,12 @@ DS_PROMETHEUS=<UID> DS_USAGE=<UID> ./scripts/import-grafana-alerts.sh   # 別の
 ```
 
 - `PUT` はルールグループを丸ごと置き換える。画面で足したルールがあると消えるので、先に書き出して比べる。
+- 途中のグループの `PUT` が失敗すると、残りのグループを入れずに止まる。
+- 画面から1つずつ手で作ることもできる（式、しきい値、待ち、ラベル、annotations を YAML から写す）。
 
 ### 5. 確認
 
 1. Alerting → Alert rules で、フォルダ `fishing` に YAML のルールがそろい、health が ok であることを見る。
 2. 通知を試すときは、必ず発火する一時的なルール（`service=fishing` 付き）を作り、`#fishing-alerts` に届いたら消す。
+
+2026-12-05 には、一時的なルールで `#fishing-alerts` に届くことを確かめた記録が #6 にある。

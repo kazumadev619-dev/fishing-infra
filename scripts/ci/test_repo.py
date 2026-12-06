@@ -85,7 +85,12 @@ class ImportAlerts(unittest.TestCase):
         self.assertEqual({g["interval"] for g in groups}, {60})  # YAML の 1m
         self.assertEqual({g["folderUid"] for g in groups}, {"folder-uid"})
         self.assertTrue(all(r["for"] for g in groups for r in g["rules"]))
+        self.assertEqual({d["datasourceUid"] for g in groups for r in g["rules"] for d in r["data"]},
+                         {"prom-uid", "usage-uid", "__expr__"})
         self.assertNotIn("${DS_", bodies)
+        self.assertEqual([line.split()[-1] for line in args.splitlines() if "-X PUT" in line],
+                         [f"https://grafana.invalid/api/v1/provisioning/folder/folder-uid/rule-groups/{g['title']}"
+                          for g in groups])
         self.assertIn("X-Disable-Provenance: true", args)
         self.assertNotIn("dummy-token", args + done.stdout + done.stderr)
 
