@@ -12,5 +12,6 @@
 | アラートの定義と取り込み | [../manifests/monitoring/alerts/README.md](../manifests/monitoring/alerts/README.md) |
 | 初回構築・監視の導入 | [../bootstrap.sh](../bootstrap.sh)、[../scripts/install-monitoring.sh](../scripts/install-monitoring.sh) |
 | CI の検査（`verify`・`test`）とタグを上げる workflow | [../scripts/ci/README.md](../scripts/ci/README.md)、このリポジトリの決まりの検査は [../scripts/ci/test_repo.py](../scripts/ci/test_repo.py) |
+| fishing-api の Secret を暗号化して足す手順（オーナーが実行） | [fishing-api-secrets.md](fishing-api-secrets.md) |
 | シークレットの暗号化の鍵 | [../.sops.yaml](../.sops.yaml) |
 | 設計と決めた理由 | Flux への移行は [issue #12](https://github.com/kazumadev619-dev/fishing-infra/issues/12)。ほかの経緯は各 issue と PR |
