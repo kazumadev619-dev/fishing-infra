@@ -15,7 +15,7 @@
 
 ほかに要るもの
 
-- `sops`、`jq`（1.6 以降）、`ruby`、`openssl`、`kustomize`
+- `sops`（3.9.0 以降）、`jq`（1.6 以降）、`ruby`、`openssl`、`kustomize`、`gh`
 - 開発者の age 鍵
 - FishingConditionsApp の clone
 - Neon の `fishing_app_rw` とオーナーのロールの接続文字列
@@ -48,8 +48,9 @@
 |---|---|---|
 | `DATABASE_URL_DIRECT` | migration（goose）の接続。オーナーのロールの **direct**（`-pooler` が付かない）。`sslmode=verify-full` | Neon のコンソール（手で貼る） |
 
-- 接続文字列は、Neon が出す `sslmode=require` を `sslmode=verify-full` に直す。`sslaccept`（Prisma 用）は付けない。
-- `channel_binding` が付いていたら外す（Go の pgx がこの指定を受け付けるかは確かめていない）。残っていると手順 B が `NG` にする。
+- 接続文字列は、Neon が出すものをそのまま貼る。手順 B がメモリ上で `sslmode=require` を `sslmode=verify-full` に直し、
+  `channel_binding=require` を外す（Go の pgx がこの指定を受け付けるかは確かめていない）。手では直さない。
+- `sslaccept`（Prisma 用）が付いた文字列は使わない。手順 B が `NG` にする。
 - `GOOGLE_MAPS_API_KEY` と `RESEND_API_KEY` は無くても起動するので、今は入れない。
 
 `fishing-app-secret`（#16。Next）は、FishingConditionsApp の `k8s/secret.enc.yaml` を丸ごと受取人を替えて移す。
@@ -58,7 +59,7 @@
 ## 手順
 
 fishing-infra の clone のルートで、まず `bash` を起動する（以下は bash で実行する）。
-値は平文のファイル、コマンドの引数、シェルの履歴、画面に出ない。メモリ、環境変数、パイプだけを通る。
+値は平文のファイル、コマンドの引数、子プロセスの環境変数、シェルの履歴、画面に出ない。bash のメモリとパイプだけを通る。
 `sops edit` は使わない（編集の間、平文の一時ファイルができる）。
 
 ### 0. 関数を読み込む
@@ -68,12 +69,15 @@ fishing-infra の clone のルートで、まず `bash` を起動する（以下
 ```bash
 export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
 set +x +H
+set +o history   # この bash では、貼り間違えた値も履歴に残さない
+unset HISTFILE
 APP=apps/fishing-app/secrets/secret.enc.yaml
 API=apps/fishing-api/secrets/secret.enc.yaml
 MIG=apps/fishing-api/secrets/migrate-secret.enc.yaml
 
 need_rule() {
-  grep -qF 'path_regex: ^apps/' .sops.yaml || { echo 'NG: .sops.yaml に apps/ 用のルールが無い' >&2; return 1; }
+  ruby -ryaml -e 'exit YAML.load_file(".sops.yaml")["creation_rules"][0]["path_regex"].to_s.start_with?("^apps/")' ||
+    { echo 'NG: .sops.yaml の先頭のルールが apps/ 用でない' >&2; return 1; }
 }
 
 # 標準入力の JSON を暗号化して $1 に書く。失敗したら $1 は変わらない
@@ -85,8 +89,10 @@ seal() {
 
 # ファイル $1 のキー $2 の値を、改行を付けずに出す（必ず $( ) かパイプで受ける）
 get() {
+  # jq のエラー表示には値の一部が混じるので、出さない
   sops -d --output-type json "$1" |
-    K="$2" jq -j '.stringData[env.K] // (.data[env.K] // empty | @base64d)'
+    K="$2" jq -j '.stringData[env.K] // (.data[env.K] // empty | @base64d)' 2>/dev/null ||
+    { echo "NG: $1 の $2 を読めない" >&2; return 1; }
 }
 
 # A. Next の Secret を移す。$1 は FishingConditionsApp の clone
@@ -95,14 +101,14 @@ make_app_secret() (
   need_rule
   src=$(git -C "$1" show origin/main:k8s/secret.enc.yaml)
   json=$(printf '%s\n' "$src" | sops -d --input-type yaml --output-type json /dev/stdin)
-  has=$(printf '%s' "$json" | jq -r '(.stringData.INTERNAL_TOKEN_SECRET // .data.INTERNAL_TOKEN_SECRET) != null')
+  has=$(printf '%s' "$json" | jq -r '(.stringData.INTERNAL_TOKEN_SECRET // .data.INTERNAL_TOKEN_SECRET // "") != ""')
   T=
   if [ "$has" = false ]; then
     if [ -f "$API" ]; then T=$(get "$API" INTERNAL_TOKEN_SECRET); else T=$(openssl rand -base64 48 | tr -d '\n'); fi
     [ -n "$T" ]
   fi
   printf '%s' "$json" |
-    T="$T" jq 'if env.T == "" then . else .stringData.INTERNAL_TOKEN_SECRET = env.T end' |
+    jq --rawfile t <(printf '%s' "$T") 'if $t == "" then . else .stringData.INTERNAL_TOKEN_SECRET = $t end' |
     seal "$APP"
   echo "OK: $APP"
 )
@@ -111,12 +117,19 @@ ask() {  # $1: 変数名。入力は表示されない
   printf '%s: ' "$1" >&2
   IFS= read -rs "$1"
   echo >&2
+  # Neon が出す形を直す（メモリの中だけ）
+  local v="${!1}"
+  v="${v/sslmode=require/sslmode=verify-full}"
+  v="${v/\?channel_binding=require&/?}"
+  v="${v/&channel_binding=require/}"
+  printf -v "$1" '%s' "$v"
 }
 
 check_url() {  # $1: 変数名  $2: pooled か direct。値は出さない
   local v="${!1}" host re='[?&]sslmode=verify-full(&|$)'
   host="${v#*@}"; host="${host%%[/?]*}"
   [[ $v == postgres://* || $v == postgresql://* ]] || { echo "NG: $1 が postgresql:// で始まらない" >&2; return 1; }
+  [[ $v != *[[:space:]\'\"]* ]] || { echo "NG: $1 に空白か引用符がある" >&2; return 1; }
   [[ $v =~ $re ]] || { echo "NG: $1 の sslmode が verify-full でない" >&2; return 1; }
   [[ $v != *sslaccept* ]] || { echo "NG: $1 に sslaccept がある" >&2; return 1; }
   [[ $v != *channel_binding* ]] || { echo "NG: $1 に channel_binding がある" >&2; return 1; }
@@ -129,6 +142,8 @@ check_url() {  # $1: 変数名  $2: pooled か direct。値は出さない
 # B. fishing-api の Secret 2つを作る（A のあと）
 make_api_secrets() (
   set -euo pipefail
+  trap 'pbcopy < /dev/null' EXIT   # NG でも中断でも、クリップボードを消す
+  unset DATABASE_URL DATABASE_URL_DIRECT   # export 済みだと、読んだ値が子プロセスの環境に出る
   need_rule
   [ -f "$APP" ] || { echo "NG: $APP が無い（手順 A）" >&2; exit 1; }
   INTERNAL=$(get "$APP" INTERNAL_TOKEN_SECRET)
@@ -141,17 +156,20 @@ make_api_secrets() (
   JR=$(openssl rand -base64 48 | tr -d '\n')
   [ -n "$JA" ] && [ -n "$JR" ]
 
-  DB="$DATABASE_URL" JA="$JA" JR="$JR" IT="$INTERNAL" OW="$OW" jq -n '{
+  # 値は環境変数や引数にせず、パイプ（--rawfile）で jq に渡す
+  jq -n --rawfile db <(printf '%s' "$DATABASE_URL") --rawfile ja <(printf '%s' "$JA") \
+    --rawfile jr <(printf '%s' "$JR") --rawfile it <(printf '%s' "$INTERNAL") \
+    --rawfile ow <(printf '%s' "$OW") '{
     apiVersion: "v1", kind: "Secret", type: "Opaque",
     metadata: {name: "fishing-api-secret", namespace: "fishing"},
     stringData: {
-      DATABASE_URL: env.DB, JWT_ACCESS_SECRET: env.JA, JWT_REFRESH_SECRET: env.JR,
-      INTERNAL_TOKEN_SECRET: env.IT, OPENWEATHER_API_KEY: env.OW}}' | seal "$API"
+      DATABASE_URL: $db, JWT_ACCESS_SECRET: $ja, JWT_REFRESH_SECRET: $jr,
+      INTERNAL_TOKEN_SECRET: $it, OPENWEATHER_API_KEY: $ow}}' | seal "$API"
 
-  DB="$DATABASE_URL_DIRECT" jq -n '{
+  jq -n --rawfile db <(printf '%s' "$DATABASE_URL_DIRECT") '{
     apiVersion: "v1", kind: "Secret", type: "Opaque",
     metadata: {name: "fishing-api-migrate-secret", namespace: "fishing"},
-    stringData: {DATABASE_URL_DIRECT: env.DB}}' | seal "$MIG"
+    stringData: {DATABASE_URL_DIRECT: $db}}' | seal "$MIG"
   echo "OK: $API $MIG"
 )
 
@@ -165,12 +183,13 @@ check_enc() {
     ARGV.each do |f|
       d = YAML.load_file(f)
       s = d["sops"] || {}
-      vals = (d["data"] || {}).merge(d["stringData"] || {})
+      vals = %w[data stringData].flat_map { |k| (d[k] || {}).to_a }
       puts "#{f}: #{d["metadata"]["name"]} (#{d["metadata"]["namespace"]})"
-      vals.keys.each { |k| puts "  #{k}" }
-      plain = vals.reject { |_, v| v.to_s.start_with?("ENC[AES256_GCM,") }.keys
+      vals.each { |k, _| puts "  #{k}" }
+      plain = vals.reject { |_, v| v.to_s.start_with?("ENC[AES256_GCM,") }.map(&:first)
       got = (s["age"] || []).map { |a| a["recipient"] }.sort
       bad = []
+      bad << "キーが無い" if vals.empty?
       bad << "暗号化されていないキー: #{plain.join(" ")}" unless plain.empty?
       bad << "受取人が .sops.yaml の先頭のルールと違う" unless got == want
       bad << "mac か lastmodified が無い" unless s["mac"] && s["lastmodified"]
@@ -232,15 +251,14 @@ make_api_secrets
 ```
 
 2回聞かれる（`DATABASE_URL`、`DATABASE_URL_DIRECT`）。Neon からコピーして貼り、Enter を押す。
-入力は表示されない。`OK:` が出たら、クリップボードを消してファイルをつなぐ。
-クリップボードの履歴を残すアプリを使っていれば、そちらも消す。
+入力は表示されない。`make_api_secrets` は `OK` でも `NG` でも、終わるときにクリップボードを消す。
+クリップボードの履歴を残すアプリを使っていれば、そちらも消す。`OK:` が出たら、ファイルをつなぐ。
 
 ```bash
-pbcopy < /dev/null
 wire_api_secrets
 ```
 
-`NG` が出たら、直して `make_api_secrets` を流し直す。
+`NG` が出たら、原因を直して `make_api_secrets` を流し直す（接続文字列は Neon からコピーし直す）。
 
 ### C. 確認（キー名と OK / NG だけが出る）
 
@@ -293,7 +311,7 @@ README の節は #10 のマージのあとに、#10 を担当した bot が READ
 
 | 状態 | 戻し方 |
 |---|---|
-| コミットの前 | `git restore apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm "$APP"` |
+| コミットの前 | `git restore apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
 | push したが未マージ | PR を閉じてブランチを消す。push した暗号文は public に残りうる |
 | マージしたが段1は未適用 | PR を revert する |
 | 適用したあと | #25 の手順で3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。最初の追加を取り下げて消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー） |
