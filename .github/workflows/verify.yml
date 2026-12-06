@@ -1,0 +1,28 @@
+name: Verify
+
+# base ブランチも paths も絞らない。必須のチェックにするので、すべての PR で走らせる
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # ルールセットの必須のチェックはこの名前。変えるときはルールセットも直す
+    name: verify
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/ci/install-tools.sh
+      - name: Test the checks
+        run: python3 -m unittest discover -s scripts/ci
+      - name: Verify apps
+        run: python3 scripts/ci/verify_apps.py

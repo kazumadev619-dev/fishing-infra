@@ -1,0 +1,62 @@
+# 検証の CI と、タグを上げる workflow
+
+設計は [fishing-infra#12](https://github.com/kazumadev619-dev/fishing-infra/issues/12) の 3、5、7。
+
+| workflow | 動くとき | すること |
+|---|---|---|
+| `Verify`（`verify.yml`） | すべての PR | `verify_apps.py` |
+| `Update images`（`update-images.yml`） | 1時間ごと、手動（main だけ） | `update_images.py` |
+
+## 確かめる内容
+
+- `apps/` と `*.enc.yaml` の Secret が SOPS で暗号化されている
+- `apps/` の YAML があるディレクトリに `kustomization.yaml` がある（`apps/<名前>/flux/` は除く）
+- 各段の `kustomize build` の出力が kubeconform を通る
+- 出力のすべてのイメージが、digest 固定で、`verify_apps.py` の `APPS` の名前と署名者の組に合い、`cosign verify` が通る
+- 段の間で digest がそろっている
+- Pod テンプレートの注釈 `fishing-infra/secret-lastmodified` が、読む Secret の `sops.lastmodified` と同じ
+- fishing-app の probe は `/healthz` だけ。ConfigMap はハッシュ付きの名前で、必要なキーがある
+
+アプリを足すときは `APPS` に追記する。
+
+## タグを上げる PR
+
+- ブランチは `chore/update-<アプリ>`。開いている PR があれば force push で更新するので、手で足したコミットは消える
+- 同じ digest の PR が過去にあれば（閉じたもの、マージしたものも含む）作らない
+- タグは `sha-<7桁>-<run_number>-<run_attempt>`。今の `images` より古いタグは選ばない
+
+## 有効にする手順（オーナー）
+
+マージしたあと、上から順に行う。2 と 3 が終わるまで 4 を入れない。
+
+1. **GitHub App**: Settings → Developer settings → GitHub Apps → New。権限は Repository の
+   Contents と Pull requests の Read and write だけ。Webhook は無効。fishing-infra だけにインストールする。
+2. **Environment**: fishing-infra の Settings → Environments で `image-update` を作り、
+   Deployment branches を Selected branches の `main` だけにする。
+3. その Environment に、secret `APP_PRIVATE_KEY`（App の秘密鍵。画面で貼り、手元のファイルは消す）と
+   variable `APP_CLIENT_ID` を登録する。
+4. リポジトリの variable `IMAGE_UPDATE_ENABLED` を `true` にする:
+   `gh variable set IMAGE_UPDATE_ENABLED -R kazumadev619-dev/fishing-infra --body true`
+5. **ルールセット**（Settings → Rules → Rulesets、対象は default branch、Active）:
+   - Require a pull request before merging: 承認 1、Require review from Code Owners、
+     Dismiss stale approvals
+   - Require status checks: `verify`（GitHub Actions）
+   - Block force pushes、Restrict deletions
+   - Bypass list: Repository admin を「For pull requests only」
+6. Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」は
+   無効のままにする。
+
+確かめ方:
+
+```bash
+gh api repos/kazumadev619-dev/fishing-infra/environments/image-update/deployment-branch-policies -q '.branch_policies[].name'
+gh api repos/kazumadev619-dev/fishing-infra/rules/branches/main -q '.[].type'
+gh api repos/kazumadev619-dev/fishing-infra/actions/permissions/workflow -q .can_approve_pull_request_reviews  # false
+gh workflow run update-images.yml -R kazumadev619-dev/fishing-infra && gh run watch -R kazumadev619-dev/fishing-infra
+```
+
+`apps/` にアプリが無いうちは、PR を作らずに成功する。App で PR を作れることは、
+最初の署名付きタグが出たときに確かめる。
+
+戻し方: `gh variable delete IMAGE_UPDATE_ENABLED` で更新を止める。ルールセットは Disabled にする。
+鍵が漏れた疑いがあれば、App の画面で鍵を消し、インストールを外す。
