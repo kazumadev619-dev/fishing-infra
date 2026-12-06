@@ -274,7 +274,7 @@ kubectl -n fishing delete secret flux-test
 ### 適用の前にそろえるもの
 
 - #23（`clusters/pi/`）、#10（`apps/fishing-api/`）、この定義の PR が、この順で main に入っている。
-  #10 の前提（#19 と、その `APPS` への `fishing-api` の追記）は #10 の本文。
+  #10 より先に #19（検証の CI。`scripts/ci` の `APPS` は `fishing-api` を含む）も main に入っている。
 - Secret の PR が main に入っている。`.sops.yaml` の `apps/` 用のルール（手順 5）、暗号化ファイル2つ、
   `secrets/kustomization.yaml` の `resources`、Pod テンプレートの注釈。**入る前に段1を進めない。**
   `resources: []` のまま進めると、Secret が無いまま段2に進む。
