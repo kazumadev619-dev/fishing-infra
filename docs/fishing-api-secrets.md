@@ -6,12 +6,13 @@
 
 ## 始める前の条件
 
-次が順番どおりに main に入っていること。
+次が main に入っていること（2026-12-06 時点の状態を付ける）。
 
 1. #14 の【承認】: クラスタの age 鍵を作り、`.sops.yaml` の**先頭**に `apps/` 用のルールを足した PR
-   （#23 の `clusters/pi/README.md` の手順 5・6）
-2. #19（`apps/` の検証の CI）
-3. #10（`apps/fishing-api/`）
+   （#23 の `clusters/pi/README.md` の手順 5・6）。**main に入った**（`.sops.yaml` の先頭に `apps/` のルールがある）
+2. #19（`apps/` の検証の CI）。**main に入った**（`scripts/ci/verify_apps.py`）
+3. #10（`apps/fishing-api/`）。**未マージ**
+4. #25（`clusters/pi/README.md` の「fishing-api の段 1〜3 を適用する」）。**未マージ**（適用は #25 の手順。この文書の手順は #25 の適用の前に済ませる）
 
 ほかに要るもの
 
