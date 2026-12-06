@@ -500,6 +500,17 @@ class Update(Base):
             self.assertIn("sha-ccccccc-10-1", body)
             self.assertIn("2" * 64, body)
 
+    def test_files_hash_annotation_follows_the_new_digest(self):
+        update_images.main(self.root)
+        out = self.tmp / "branch"
+        out.mkdir()
+        archive = subprocess.run(["git", "archive", "origin/chore/update-fishing-app", "apps"],
+                                 cwd=self.root, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "x", "-C", str(out)], input=archive, check=True)
+        want = verify_apps.files_sha256(out / "apps/fishing-app/app")
+        self.assertIn(want, (out / "apps/fishing-app/smoke/job.yaml").read_text())
+        self.assertEqual(verify_apps.verify(out), [])
+
     def test_lists_only_own_branch_without_a_cap(self):
         update_images.main(self.root)
         call = next(c for c in self.gh_calls() if c.startswith("api "))

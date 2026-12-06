@@ -11,7 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from verify_apps import APPS, load, verified
+from verify_apps import APPS, FILES_ANNOTATION, files_sha256, load, verified
 
 TAG = re.compile(r"sha-[0-9a-f]{7}-(\d+)-(\d+)")
 MAX_CANDIDATES = 10
@@ -50,6 +50,19 @@ def image_entries(root, app):
                     yield path.parent, entry["name"], entry.get("newTag", "")
 
 
+def refresh_files_hash(root, app):
+    """app/ の digest を書き換えたので、注釈 app-files-sha256 を今の値にそろえる（verify が確かめる）。"""
+    sub = APPS[app].get("files_hash_dir")
+    if not sub or not (root / "apps" / app / sub).is_dir():
+        return
+    now = files_sha256(root / "apps" / app / sub)
+    pattern = re.compile(rf"({re.escape(FILES_ANNOTATION)}:[ \t]*[\"']?)[^\s\"']+")
+    for path in (root / "apps" / app).rglob("*.yaml"):
+        text = path.read_text()
+        if FILES_ANNOTATION in text:
+            path.write_text(pattern.sub(lambda m: m[1] + now, text))
+
+
 def marker(digests):
     joined = "\n".join(f"{n}@{d}" for n, d in sorted(digests.items()))
     return f"<!-- images:{hashlib.sha256(joined.encode()).hexdigest()} -->"
@@ -67,6 +80,7 @@ def update(root, app):
     tag, digests = picked
     for directory, name, _ in entries:
         run("kustomize", "edit", "set", "image", f"{name}:{tag}@{digests[name]}", cwd=directory)
+    refresh_files_hash(root, app)
     if not run("git", "status", "--porcelain", "--", f"apps/{app}", cwd=root):
         print(f"{app}: {tag} は適用済み")
         return
