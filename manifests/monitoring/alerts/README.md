@@ -4,6 +4,7 @@ Grafana Cloud（スタック `orangesushi3092`）に 2026-12-05 時点で入っ�
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
 
 そのあと #14 で、cloudflared の namespace の移動と Flux の導入に合わせて定義を直した。**この変更は Grafana にまだ入れていない。** 入れたらこの段落を消す。
+
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
 | ファイル | 内容 |
@@ -105,6 +106,10 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 **ポリシー全体を置き換える**。別の子ルートがあると消えるので、画面で足すほうを使う。
 
 ### 4. ルール
+
+`fishing-flux-warning` が使う Loki のラベル（`level`、`reason`、`name`）は、Grafana Cloud の上ではまだ確かめていない。
+No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で
+`{cluster="fishing-pi",job="integrations/kubernetes/eventhandler",level="Warning"}` を開いて確かめる。
 
 1. 画面でフォルダ `fishing` を作る。
 2. データソース UID を確かめる（Connections → Data sources で開き、URL の末尾）。

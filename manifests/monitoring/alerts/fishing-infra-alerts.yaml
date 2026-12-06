@@ -1,4 +1,4 @@
-# Grafana Cloud のルールグループ fishing-infra（2026-12-05 に書き出した状態）
+# Grafana Cloud のルールグループ fishing-infra（2026-12-05 に書き出し、#14 で直した。Grafana には未反映）
 # ${DS_PROMETHEUS} は grafanacloud-prom、${DS_USAGE} は grafanacloud-usage、${DS_LOKI} は Loki のデータソース UID に置き換えて使う。
 # 取り込み方と各ルールの説明は README.md。
 apiVersion: 1
