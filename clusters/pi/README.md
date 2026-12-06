@@ -22,6 +22,8 @@ Pi の k3s に入れる Flux の定義。設計は fishing-infra#12、段0 の�
 
 Role が読み書きできる Secret は `fishing-app-secret`、`fishing-api-secret`、`fishing-api-migrate-secret` だけで、
 作成と削除はできない。**初回の Secret はオーナーが作る。**
+`fishing-api` が更新できる NetworkPolicy は `fishing-api-ingress` だけ（名前を変えるなら Role も直す）。
+NetworkPolicy の作成は名前で絞れない。
 
 ## 手順（すべてオーナーの承認のあと、オーナーが実行する）
 
@@ -29,8 +31,21 @@ Pi の上の、`fishing-infra` の clone で実行する。順番どおりに進
 
 ### 1. k3s の secrets-encryption
 
-再起動の間は API が止まる（動いている Pod は止まらない）。
+再起動の間は API が止まる（動いている Pod は止まらない）。トンネル経由の k8s API も止まるので、
+アプリの deploy をしない時間に行う。バックアップを含めて再起動は3回。手元の Docker では1回が約10秒だった。
+Pi では測っていないので、数分を見込む。
 [k3s の手順](https://docs.k3s.io/cli/secrets-encrypt)（既存のクラスタ向け。v1.34.6+k3s1 から）。
+
+先に DB のバックアップを取る。**このバックアップには平文の Secret が入る**ので、root だけが読める場所に置く。
+
+```bash
+sudo systemctl stop k3s
+sudo sh -c 'umask 077; tar czf /root/k3s-before-encryption.tgz -C /var/lib/rancher/k3s/server db token'
+sudo systemctl start k3s
+sudo test -f /etc/rancher/k3s/config.yaml && sudo cp -a /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.bak
+```
+
+有効にする。
 
 ```bash
 sudo k3s secrets-encrypt status      # Disabled, no configuration file found
@@ -44,17 +59,33 @@ sudo systemctl restart k3s
 sudo k3s secrets-encrypt status      # Enabled / reencrypt_finished / All hashes match
 ```
 
-- 戻し方: `sudo k3s secrets-encrypt disable` → `sudo systemctl restart k3s` →
-  `sudo k3s secrets-encrypt reencrypt --force --skip`。
-- `/var/lib/rancher/k3s/server/cred/` の中身は表示もコピーもしない。
-- 手元の検証では、直後の DB に古いリビジョンの平文が残っていた。この作業より前の DB のバックアップは平文として扱う。
+k3s が起動しないとき（原因は `sudo journalctl -u k3s -n 50`）。次の2つの戻し方は、手元でも試していない。
+
+- `rotate-keys` の前: `config.yaml` を元に戻して（`.bak` が無ければ作ったファイルを消して）
+  `sudo systemctl restart k3s`。
+- `rotate-keys` のあと: Secret が暗号化されているので、設定の行を消すだけでは戻らない。
+  `sudo systemctl stop k3s` → `/var/lib/rancher/k3s/server/db` を別の名前に移す →
+  `sudo tar xzf /root/k3s-before-encryption.tgz -C /var/lib/rancher/k3s/server` →
+  `config.yaml` を元に戻す → `sudo systemctl start k3s`。
+
+起動している状態で無効に戻すときは、`sudo k3s secrets-encrypt disable` → `sudo systemctl restart k3s` →
+`sudo k3s secrets-encrypt reencrypt --force --skip`。
+
+有効にしたあとの注意:
+
+- 暗号化の鍵は `/var/lib/rancher/k3s/server/cred/` にある。中身は表示しない。
+- これ以降の DB のバックアップは、戻すときにこの鍵が要る。バックアップするなら `cred/` も一緒に取り、
+  同じように root だけが読める場所に置く。
+- 手元の検証では、直後の DB に古いリビジョンの平文が残っていた。作業の直後の DB のバックアップも
+  平文を含むものとして扱う。問題が無いと分かったら `/root/k3s-before-encryption.tgz` を消す。
 
 ### 2. cloudflared を専用の namespace に移す
 
-先に、PR の中で Secret の namespace を書き換える。復号の鍵を持つオーナーが Mac で実行する
+先に、#22 のブランチで Secret の namespace を書き換える。復号の鍵を持つオーナーが Mac で実行する
 （平文は画面にもファイルにも出ない）。
 
 ```bash
+git fetch && git switch 'feat/#14_cloudflared-namespace' && git pull
 sops set manifests/cloudflared/secret.enc.yaml '["metadata"]["namespace"]' '"cloudflared"'
 grep -n 'namespace:' manifests/cloudflared/secret.enc.yaml   # cloudflared
 git commit -am '🔒️ cloudflared の Secret の namespace を変える #14' && git push
@@ -63,15 +94,39 @@ git commit -am '🔒️ cloudflared の Secret の namespace を変える #14' &
 マージのあと、Pi で:
 
 ```bash
-git pull && ./bootstrap.sh
+git switch main && git pull && ./bootstrap.sh
 kubectl -n cloudflared get pods                      # Running
 kubectl -n cloudflared logs deploy/cloudflared | grep -i 'registered tunnel connection'
+```
+
+この時点では `fishing` の古い cloudflared も、同じトンネルの2つ目のコネクタとして動いている。
+そのため、公開 URL が返っても、どちらを通ったかは分からない。ここで戻すときは
+`kubectl delete namespace cloudflared`（古いほうがそのまま受ける）。
+
+続けて手順 3 の監視を適用する。そのあとで、古いほうを **消す前に 0 台にして**、新しいほうだけで届くことを確かめる。
+
+```bash
+# Pi
+kubectl -n fishing scale deploy/cloudflared --replicas=0
+kubectl -n fishing get pods | grep -c cloudflared     # 0 になるまで待つ
 curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz   # 200
 ```
 
-- この時点では `fishing` の古い cloudflared も動いたまま（同じトンネルの2つ目のコネクタになる）。
-- 戻し方（古いほうを消す前）: `kubectl delete namespace cloudflared`。`fishing` の cloudflared がそのまま受ける。
-- 続けて手順 3 の監視を適用し、そのあとで古いほうを消す。
+トンネル経由の k8s API も確かめる（CI の deploy は #18 まではこの経路を使う）。Pi への LAN の SSH を
+開いたまま、Mac で実行する。Access の service token は、自分の端末の環境変数で渡す。
+
+```bash
+cloudflared access tcp --hostname k8s.kazuma-lab.com --url 127.0.0.1:16443   # 端末1
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:16443/readyz     # 端末2。401 か 200 なら届いている
+```
+
+どちらかが失敗したら、Pi で古いほうを戻す。
+
+```bash
+kubectl -n fishing scale deploy/cloudflared --replicas=1
+```
+
+両方とも通ったら消す。
 
 ```bash
 kubectl -n fishing delete deploy/cloudflared configmap/cloudflared-config secret/cloudflared-credentials
@@ -84,7 +139,12 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/health
 
 ### 3. 監視の適用
 
-手順 2 で新しい cloudflared が動いてから適用する（先に入れると `fishing-tunnel-down` が鳴る）。
+手順 2 で新しい cloudflared が動いてから、古いほうを 0 台にする前に適用する
+（先に入れると `fishing-tunnel-down` が鳴る）。
+
+取り込みの前に、Grafana の Explore（Loki）で
+`{cluster="fishing-pi",job="integrations/kubernetes/eventhandler",level="Warning"}` を開き、
+`level`、`reason`、`name` のラベルがあることを確かめる。違うと `fishing-flux-warning` は鳴らないので、式を直してから入れる。
 
 1. Pi: `./scripts/install-monitoring.sh`。`kubectl -n monitoring get pods` がすべて Running。
 2. Grafana: `manifests/monitoring/alerts/README.md` の「取り込み方」の 4 でルールを入れ直す。
@@ -107,7 +167,12 @@ kubectl -n flux-system wait gitrepository/fishing-infra --for=condition=Ready --
 
 戻し方: Kustomization がまだ無いこの時点なら
 `kubectl delete -k clusters/pi` → `kubectl delete -k clusters/pi/flux-system`。
-アプリの Kustomization を作ったあとは削除せず、`flux suspend` を使う（#12 の 7）。
+アプリの Kustomization を作ったあとは削除せず、止める（#12 の 7）。`flux suspend kustomization <名前>` か、
+Pi に `flux` が無ければ次を使う。
+
+```bash
+kubectl patch kustomization <名前> -n flux-system --type merge -p '{"spec":{"suspend":true}}'
+```
 
 ### 5. クラスタの age 鍵
 
@@ -160,6 +225,14 @@ stringData:
   probe: ok
 ```
 
+`sops-age` を読める範囲も確かめる。監視の ServiceAccount に `yes` があれば、扱いをオーナーが決める。
+
+```bash
+for sa in $(kubectl -n monitoring get serviceaccounts -o name | cut -d/ -f2); do
+  echo "$sa: $(kubectl auth can-i get secrets -n flux-system --as=system:serviceaccount:monitoring:$sa)"
+done
+```
+
 ### 6. 復号となりすましを確かめる
 
 上の PR を main に入れたあと、Pi で:
@@ -171,6 +244,11 @@ kubectl -n flux-system wait kustomization/flux-test --for=condition=Ready --time
 kubectl -n fishing get secret flux-test -o jsonpath='{.data.probe}' | base64 -d   # ok
 kubectl -n flux-system get events --field-selector type=Warning
 ```
+
+`flux-test` が Ready になれば、次も確かめられたことになる。
+
+- `flux-system` から kube-apiserver に届く（適用できている）
+- k3s の上で Flux の NetworkPolicy があっても、source-controller と kustomize-controller の間の通信が通る
 
 後片付け（戻し方も同じ）:
 
@@ -187,6 +265,7 @@ Pi ではなく、Docker の k3s v1.34.6+k3s1 で確かめた（2026-12-06）。
 
 - 手順 1 の流れで、既存の Secret が暗号化される
 - 手順 4 の適用、GitHub からの main の取得、Role の権限（`kubectl auth can-i`）
+- `fishing-api` の ServiceAccount で、自分の NetworkPolicy は作成と更新ができ、`redis-ingress` の更新は拒否される
 - 使い捨ての鍵とテスト用の git サーバーで、復号となりすましの適用。`serviceAccountName` を外すと拒否される
 - cloudflared の定義が PSA restricted と ResourceQuota を通る（認証情報はダミー）
 

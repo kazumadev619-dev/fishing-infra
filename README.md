@@ -11,6 +11,7 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 - CI 用 ServiceAccount と RBAC
 - LimitRange / ResourceQuota / PriorityClass
 - 監視の収集基盤（namespace `monitoring`。Alloy / node-exporter / kube-state-metrics を Grafana Cloud へ）
+- Flux（namespace `flux-system`）と、アプリごとのなりすまし用 ServiceAccount と RBAC（[`clusters/pi/`](clusters/pi/README.md)）
 
 ## アプリリポジトリが所有してはいけないもの
 
@@ -119,6 +120,8 @@ ADR-005 と #282。
 ## シークレット運用
 
 - SOPS/age。recipients は 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つ。
+  `apps/` の Secret だけは 開発者鍵 / recovery 鍵 / クラスタ鍵 にする（CI 鍵は入れない）。`.sops.yaml` の
+  ルールはクラスタ鍵を作ったあとに足す（[`clusters/pi/`](clusters/pi/README.md) の手順 5）。
 - 編集は `sops manifests/cloudflared/secret.enc.yaml` の in-place で行い、平文ファイルを作らない。
 - recipient を増減したら `sops updatekeys <file>` で既存暗号文を更新する。
 - 鍵が漏洩したら、現在値だけでなく **git 履歴上の全バージョンの値**をローテーションする。

@@ -25,8 +25,16 @@ rules:
     resources: ["services", "configmaps"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
   - apiGroups: ["networking.k8s.io"]
-    resources: ["ingresses", "networkpolicies"]
+    resources: ["ingresses"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
+  # 更新は fishing-api の分だけ（基盤の redis-ingress を書き換えさせない）。create は resourceNames が効かない
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["fishing-api-ingress"]
+    verbs: ["update", "patch"]
   # 初回の作成はオーナーが行う（resourceNames は create に効かない。#1）
   - apiGroups: [""]
     resources: ["secrets"]
