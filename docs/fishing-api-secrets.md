@@ -49,7 +49,7 @@
 | `DATABASE_URL_DIRECT` | migration（goose）の接続。オーナーのロールの **direct**（`-pooler` が付かない）。`sslmode=verify-full` | Neon のコンソール（手で貼る） |
 
 - 接続文字列は、Neon が出す `sslmode=require` を `sslmode=verify-full` に直す。`sslaccept`（Prisma 用）は付けない。
-- `channel_binding` が付いていたら外す（Go の pgx がこの指定を受け付けるかは確かめていない）。
+- `channel_binding` が付いていたら外す（Go の pgx がこの指定を受け付けるかは確かめていない）。残っていると手順 B が `NG` にする。
 - `GOOGLE_MAPS_API_KEY` と `RESEND_API_KEY` は無くても起動するので、今は入れない。
 
 `fishing-app-secret`（#16。Next）は、FishingConditionsApp の `k8s/secret.enc.yaml` を丸ごと受取人を替えて移す。
@@ -119,6 +119,7 @@ check_url() {  # $1: 変数名  $2: pooled か direct。値は出さない
   [[ $v == postgres://* || $v == postgresql://* ]] || { echo "NG: $1 が postgresql:// で始まらない" >&2; return 1; }
   [[ $v =~ $re ]] || { echo "NG: $1 の sslmode が verify-full でない" >&2; return 1; }
   [[ $v != *sslaccept* ]] || { echo "NG: $1 に sslaccept がある" >&2; return 1; }
+  [[ $v != *channel_binding* ]] || { echo "NG: $1 に channel_binding がある" >&2; return 1; }
   case "$2:$host" in
     pooled:*-pooler*) ;;
     direct:*-pooler*|pooled:*) echo "NG: $1 は $2 の接続でない" >&2; return 1 ;;
@@ -200,6 +201,8 @@ wire_api_secrets() (
     rm "${pair#*:}.bak"
   done
 )
+
+[ -n "${BASH_VERSION:-}" ] || echo 'NG: bash でない。bash を起動して、このブロックを貼り直す' >&2
 ```
 
 ### A. Next の Secret を移す（#16 と共通）
@@ -207,12 +210,14 @@ wire_api_secrets() (
 `INTERNAL_TOKEN_SECRET` の元になるので、先に行う。FishingConditionsApp のファイルは変えない。
 
 ```bash
+git switch main && git pull
 git -C ../FishingConditionsApp fetch origin
 make_app_secret ../FishingConditionsApp
 check_enc "$APP"
 ```
 
-`../FishingConditionsApp` は clone の場所に合わせる。出力のキー名に `INTERNAL_TOKEN_SECRET` と
+`../FishingConditionsApp` は clone の場所に合わせる。`check_enc` の出力の1行目が
+`apps/fishing-app/secrets/secret.enc.yaml: fishing-app-secret (fishing)`（Secret の名前と namespace）で、キー名に `INTERNAL_TOKEN_SECRET` と
 `OPENWEATHERMAP_API_KEY` があり、`OK` であること。
 
 `apps/fishing-app/` のファイルは **#17 の PR に入れない**。#16 の PR を作るまで、この clone に未追跡のまま残す
@@ -222,7 +227,6 @@ check_enc "$APP"
 ### B. fishing-api の Secret を作る
 
 ```bash
-git switch main && git pull
 git switch -c 'feat/#17_fishing-api-secrets'
 make_api_secrets
 ```
@@ -271,6 +275,8 @@ exit
 段1の Flux が値を入れる）。適用したあとの `sslmode` と `INTERNAL_TOKEN_SECRET` の確認は
 `apps/fishing-api/README.md`。`sops -d` の出力を `kubectl apply` に渡さない。
 `apps/fishing-api/README.md` の「Secret」の `sops edit` の手順はこの文書で置き換える。
+README の節は #10 のマージのあとに、#10 を担当した bot が README だけの別の PR で、この文書への参照に差し替える
+（Secret の PR より先に出し、マージはオーナー）。#10 のブランチは変えない。差し替わるまでは、この文書に従う。
 
 本番の `fishing-app-secret` に `INTERNAL_TOKEN_SECRET` が入るのは、#16 の切り替えのときである。
 それまでは、`apps/fishing-api/README.md` の2つの Secret の比較は `NG` になる。Next が Go への中継を
