@@ -65,169 +65,176 @@ fishing-infra の clone のルートで、まず `bash` を起動する（以下
 
 ### 0. 関数を読み込む
 
-次のブロックをそのまま貼る。定義するだけで、何も実行されない。
+次のブロックをそのまま貼る。定義するだけで、何も実行されない。ブロックにコメントを付けず、`!` も使わないのは、zsh の対話シェルがコメントや `!` の履歴展開で構文エラーを起こし、途中から貼り付けが崩れるのを避けるため。
+
+ブロックの先頭は、値の変数（`DATABASE_URL` など）が親シェルで定義済みなら、名前だけ出して解除する（値は出さない）。
+解除できないとき（readonly）は `NG` を出し、**関数を 1 つも定義しない**。ブロック全体が 1 つの `if` なので、貼り付けの途中でも後ろは走らない。
+bash でないときも同じく何も定義しない。`NG` が出たら、手順 A 以降には進まず、新しい `bash --norc` を起動して手順 0 からやり直す。
 
 ```bash
-export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
-set +x +H
-set +o history   # この bash では、貼り間違えた値も履歴に残さない
-unset HISTFILE
-# 値の変数が親シェルで定義済みだと（export 済みなら）、値が子プロセスの環境に出る。あれば名前だけ出して消す（値は出さない）。readonly で消せなければ NG を出す
-for n in DATABASE_URL DATABASE_URL_DIRECT JA JR INTERNAL OW T json src has v a b ts K; do
-  [ -z "${!n+x}" ] || { unset "$n" 2>/dev/null && echo "解除: ${n}（親シェルで定義済み）" >&2 \
-    || echo "NG: ${n} を解除できない（readonly）。ここで止め、新しい bash を起動してやり直す" >&2; }
-done
-APP=apps/fishing-app/secrets/secret.enc.yaml
-API=apps/fishing-api/secrets/secret.enc.yaml
-MIG=apps/fishing-api/secrets/migrate-secret.enc.yaml
-
-need_rule() {
-  ruby -ryaml -e 'exit YAML.load_file(".sops.yaml")["creation_rules"][0]["path_regex"].to_s.start_with?("^apps/")' ||
-    { echo 'NG: .sops.yaml の先頭のルールが apps/ 用でない' >&2; return 1; }
-}
-
-# 標準入力の JSON を暗号化して $1 に書く。失敗したら $1 は変わらない
-seal() {
-  mkdir -p "$(dirname "$1")"
-  sops encrypt --filename-override "$1" --input-type json --output-type yaml /dev/stdin > "$1.tmp" \
-    && mv "$1.tmp" "$1" || { rm -f "$1.tmp"; return 1; }
-}
-
-# ファイル $1 のキー $2 の値を、改行を付けずに出す（必ず $( ) かパイプで受ける）
-get() {
-  # jq のエラー表示には値の一部が混じるので、出さない
-  sops -d --output-type json "$1" |
-    K="$2" jq -j '.stringData[env.K] // (.data[env.K] // empty | @base64d)' 2>/dev/null ||
-    { echo "NG: $1 の $2 を読めない" >&2; return 1; }
-}
-
-# A. Next の Secret を移す。$1 は FishingConditionsApp の clone
-make_app_secret() (
-  set -euo pipefail
-  need_rule
-  src=$(git -C "$1" show origin/main:k8s/secret.enc.yaml)
-  json=$(printf '%s\n' "$src" | sops -d --input-type yaml --output-type json /dev/stdin)
-  has=$(printf '%s' "$json" | jq -r '(.stringData.INTERNAL_TOKEN_SECRET // .data.INTERNAL_TOKEN_SECRET // "") != ""')
-  T=
-  if [ "$has" = false ]; then
-    if [ -f "$API" ]; then T=$(get "$API" INTERNAL_TOKEN_SECRET); else T=$(openssl rand -base64 48 | tr -d '\n'); fi
-    [ -n "$T" ]
-  fi
-  printf '%s' "$json" |
-    jq --rawfile t <(printf '%s' "$T") 'if $t == "" then . else .stringData.INTERNAL_TOKEN_SECRET = $t end' |
-    seal "$APP"
-  echo "OK: $APP"
-)
-
-ask() {  # $1: 変数名。入力は表示されない
-  printf '%s: ' "$1" >&2
-  IFS= read -rs "$1"
-  echo >&2
-  # Neon が出す形を直す（メモリの中だけ）
-  local v="${!1}"
-  v="${v/sslmode=require/sslmode=verify-full}"
-  v="${v/\?channel_binding=require&/?}"
-  v="${v/&channel_binding=require/}"
-  printf -v "$1" '%s' "$v"
-}
-
-check_url() {  # $1: 変数名  $2: pooled か direct。値は出さない
-  local v="${!1}" host re='[?&]sslmode=verify-full(&|$)'
-  host="${v#*@}"; host="${host%%[/?]*}"
-  [[ $v == postgres://* || $v == postgresql://* ]] || { echo "NG: $1 が postgresql:// で始まらない" >&2; return 1; }
-  [[ $v != *[[:space:]\'\"]* ]] || { echo "NG: $1 に空白か引用符がある" >&2; return 1; }
-  [[ $v =~ $re ]] || { echo "NG: $1 の sslmode が verify-full でない" >&2; return 1; }
-  [[ $v != *sslaccept* ]] || { echo "NG: $1 に sslaccept がある" >&2; return 1; }
-  [[ $v != *channel_binding* ]] || { echo "NG: $1 に channel_binding がある" >&2; return 1; }
-  case "$2:$host" in
-    pooled:*-pooler*) ;;
-    direct:*-pooler*|pooled:*) echo "NG: $1 は $2 の接続でない" >&2; return 1 ;;
-  esac
-}
-
-# B. fishing-api の Secret 2つを作る（A のあと）
-make_api_secrets() (
-  set -euo pipefail
-  trap 'pbcopy < /dev/null' EXIT   # NG でも中断でも、クリップボードを消す
-  unset DATABASE_URL DATABASE_URL_DIRECT   # 念のため。手順 0 で解除済み
-  need_rule
-  [ -f "$APP" ] || { echo "NG: $APP が無い（手順 A）" >&2; exit 1; }
-  INTERNAL=$(get "$APP" INTERNAL_TOKEN_SECRET)
-  OW=$(get "$APP" OPENWEATHERMAP_API_KEY)
-  [ "$(printf '%s' "$INTERNAL" | wc -c)" -ge 32 ] || { echo 'NG: INTERNAL_TOKEN_SECRET が 32 バイト未満か無い' >&2; exit 1; }
-  [ -n "$OW" ] || { echo 'NG: OPENWEATHERMAP_API_KEY が無い' >&2; exit 1; }
-  ask DATABASE_URL; check_url DATABASE_URL pooled
-  ask DATABASE_URL_DIRECT; check_url DATABASE_URL_DIRECT direct
-  JA=$(openssl rand -base64 48 | tr -d '\n')
-  JR=$(openssl rand -base64 48 | tr -d '\n')
-  [ -n "$JA" ] && [ -n "$JR" ]
-
-  # 値は環境変数や引数にせず、パイプ（--rawfile）で jq に渡す
-  jq -n --rawfile db <(printf '%s' "$DATABASE_URL") --rawfile ja <(printf '%s' "$JA") \
-    --rawfile jr <(printf '%s' "$JR") --rawfile it <(printf '%s' "$INTERNAL") \
-    --rawfile ow <(printf '%s' "$OW") '{
-    apiVersion: "v1", kind: "Secret", type: "Opaque",
-    metadata: {name: "fishing-api-secret", namespace: "fishing"},
-    stringData: {
-      DATABASE_URL: $db, JWT_ACCESS_SECRET: $ja, JWT_REFRESH_SECRET: $jr,
-      INTERNAL_TOKEN_SECRET: $it, OPENWEATHER_API_KEY: $ow}}' | seal "$API"
-
-  jq -n --rawfile db <(printf '%s' "$DATABASE_URL_DIRECT") '{
-    apiVersion: "v1", kind: "Secret", type: "Opaque",
-    metadata: {name: "fishing-api-migrate-secret", namespace: "fishing"},
-    stringData: {DATABASE_URL_DIRECT: $db}}' | seal "$MIG"
-  echo "OK: $API $MIG"
-)
-
-# 復号せずに、名前、キー名、暗号化の有無、受取人だけを確かめる
-check_enc() {
-  ruby -ryaml -e '
-    rule = YAML.load_file(".sops.yaml")["creation_rules"][0]
-    abort "NG: .sops.yaml の先頭のルールが apps/ 用でない" unless rule["path_regex"].start_with?("^apps/")
-    want = rule["age"].split(",").map(&:strip).sort
-    ok = true
-    ARGV.each do |f|
-      d = YAML.load_file(f)
-      s = d["sops"] || {}
-      vals = %w[data stringData].flat_map { |k| (d[k] || {}).to_a }
-      puts "#{f}: #{d["metadata"]["name"]} (#{d["metadata"]["namespace"]})"
-      vals.each { |k, _| puts "  #{k}" }
-      plain = vals.reject { |_, v| v.to_s.start_with?("ENC[AES256_GCM,") }.map(&:first)
-      got = (s["age"] || []).map { |a| a["recipient"] }.sort
-      bad = []
-      bad << "キーが無い" if vals.empty?
-      bad << "暗号化されていないキー: #{plain.join(" ")}" unless plain.empty?
-      bad << "受取人が .sops.yaml の先頭のルールと違う" unless got == want
-      bad << "mac か lastmodified が無い" unless s["mac"] && s["lastmodified"]
-      ok &&= bad.empty?
-      puts bad.empty? ? "  OK" : "  NG: #{bad.join(" / ")}"
-    end
-    exit ok
-  ' "$@"
-}
-
-# Next と Go の INTERNAL_TOKEN_SECRET が同じか。OK か NG だけを出す
-check_same_token() (
-  set -euo pipefail
-  a=$(get "$APP" INTERNAL_TOKEN_SECRET); b=$(get "$API" INTERNAL_TOKEN_SECRET)
-  if [ -n "$a" ] && [ "$a" = "$b" ]; then echo 'INTERNAL_TOKEN_SECRET OK'; else echo 'INTERNAL_TOKEN_SECRET NG'; exit 1; fi
-)
-
-# secrets/ の resources と、Pod テンプレートの注釈を直す
-wire_api_secrets() (
-  set -euo pipefail
-  d=apps/fishing-api
-  sed -i.bak -e 's/^resources: \[\]$/resources:/' -e 's/^#  - /  - /' "$d/secrets/kustomization.yaml"
-  rm "$d/secrets/kustomization.yaml.bak"
-  for pair in "$API:$d/app/deployment.yaml" "$MIG:$d/db-migrate/job.yaml"; do
-    ts=$(sed -nE 's/^ *lastmodified: *"?([^"]+)"?$/\1/p' "${pair%%:*}")
-    [ -n "$ts" ]
-    sed -i.bak -E "s|(fishing-infra/secret-lastmodified: ).*|\1\"$ts\"|" "${pair#*:}"
-    rm "${pair#*:}.bak"
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo 'NG: bash でない。bash を起動して、このブロックを貼り直す。何も定義していない' >&2
+else
+  set +x +H
+  set +o history
+  unset HISTFILE
+  _bad=
+  for n in DATABASE_URL DATABASE_URL_DIRECT JA JR INTERNAL OW T json src has v a b ts K; do
+    if eval "[ -n \"\${$n+x}\" ]"; then
+      if unset "$n" 2>/dev/null; then echo "解除: ${n}（親シェルで定義済み）" >&2
+      else echo "NG: ${n} を解除できない（readonly）" >&2; _bad=1; fi
+    fi
   done
-)
+  unset n
+  if [ -n "$_bad" ]; then
+    unset -f need_rule seal get make_app_secret ask check_url make_api_secrets check_enc check_same_token wire_api_secrets
+    echo 'NG: ここで止める。何も定義していない。新しい bash（bash --norc）を起動して、手順 0 からやり直す' >&2
+  else
+    unset _bad
+    export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
+    APP=apps/fishing-app/secrets/secret.enc.yaml
+    API=apps/fishing-api/secrets/secret.enc.yaml
+    MIG=apps/fishing-api/secrets/migrate-secret.enc.yaml
 
-[ -n "${BASH_VERSION:-}" ] || echo 'NG: bash でない。bash を起動して、このブロックを貼り直す' >&2
+    need_rule() {
+      ruby -ryaml -e 'exit YAML.load_file(".sops.yaml")["creation_rules"][0]["path_regex"].to_s.start_with?("^apps/")' ||
+        { echo 'NG: .sops.yaml の先頭のルールが apps/ 用でない' >&2; return 1; }
+    }
+
+    seal() {
+      mkdir -p "$(dirname "$1")"
+      sops encrypt --filename-override "$1" --input-type json --output-type yaml /dev/stdin > "$1.tmp" \
+        && mv "$1.tmp" "$1" || { rm -f "$1.tmp"; return 1; }
+    }
+
+    get() {
+      sops -d --output-type json "$1" |
+        K="$2" jq -j '.stringData[env.K] // (.data[env.K] // empty | @base64d)' 2>/dev/null ||
+        { echo "NG: $1 の $2 を読めない" >&2; return 1; }
+    }
+
+    make_app_secret() (
+      set -euo pipefail
+      need_rule
+      src=$(git -C "$1" show origin/main:k8s/secret.enc.yaml)
+      json=$(printf '%s\n' "$src" | sops -d --input-type yaml --output-type json /dev/stdin)
+      has=$(printf '%s' "$json" | jq -r '(.stringData.INTERNAL_TOKEN_SECRET // .data.INTERNAL_TOKEN_SECRET // "") != ""')
+      T=
+      if [ "$has" = false ]; then
+        if [ -f "$API" ]; then T=$(get "$API" INTERNAL_TOKEN_SECRET); else T=$(openssl rand -base64 48 | tr -d '\n'); fi
+        [ -n "$T" ]
+      fi
+      printf '%s' "$json" |
+        jq --rawfile t <(printf '%s' "$T") 'if $t == "" then . else .stringData.INTERNAL_TOKEN_SECRET = $t end' |
+        seal "$APP"
+      echo "OK: $APP"
+    )
+
+    ask() {
+      printf '%s: ' "$1" >&2
+      IFS= read -rs "$1"
+      echo >&2
+      local v
+      eval "v=\${$1}"
+      v="${v/sslmode=require/sslmode=verify-full}"
+      v="${v/\?channel_binding=require&/?}"
+      v="${v/&channel_binding=require/}"
+      printf -v "$1" '%s' "$v"
+    }
+
+    check_url() {
+      local v host re='[?&]sslmode=verify-full(&|$)'
+      eval "v=\${$1}"
+      host="${v#*@}"; host="${host%%[/?]*}"
+      [[ $v == postgres://* || $v == postgresql://* ]] || { echo "NG: $1 が postgresql:// で始まらない" >&2; return 1; }
+      [[ $v != *[[:space:]\'\"]* ]] || { echo "NG: $1 に空白か引用符がある" >&2; return 1; }
+      [[ $v =~ $re ]] || { echo "NG: $1 の sslmode が verify-full でない" >&2; return 1; }
+      [[ $v != *sslaccept* ]] || { echo "NG: $1 に sslaccept がある" >&2; return 1; }
+      [[ $v != *channel_binding* ]] || { echo "NG: $1 に channel_binding がある" >&2; return 1; }
+      case "$2:$host" in
+        pooled:*-pooler*) ;;
+        direct:*-pooler*|pooled:*) echo "NG: $1 は $2 の接続でない" >&2; return 1 ;;
+      esac
+    }
+
+    make_api_secrets() (
+      set -euo pipefail
+      trap 'pbcopy < /dev/null' EXIT
+      unset DATABASE_URL DATABASE_URL_DIRECT
+      need_rule
+      [ -f "$APP" ] || { echo "NG: $APP が無い（手順 A）" >&2; exit 1; }
+      INTERNAL=$(get "$APP" INTERNAL_TOKEN_SECRET)
+      OW=$(get "$APP" OPENWEATHERMAP_API_KEY)
+      [ "$(printf '%s' "$INTERNAL" | wc -c)" -ge 32 ] || { echo 'NG: INTERNAL_TOKEN_SECRET が 32 バイト未満か無い' >&2; exit 1; }
+      [ -n "$OW" ] || { echo 'NG: OPENWEATHERMAP_API_KEY が無い' >&2; exit 1; }
+      ask DATABASE_URL; check_url DATABASE_URL pooled
+      ask DATABASE_URL_DIRECT; check_url DATABASE_URL_DIRECT direct
+      JA=$(openssl rand -base64 48 | tr -d '\n')
+      JR=$(openssl rand -base64 48 | tr -d '\n')
+      [ -n "$JA" ] && [ -n "$JR" ]
+
+      jq -n --rawfile db <(printf '%s' "$DATABASE_URL") --rawfile ja <(printf '%s' "$JA") \
+        --rawfile jr <(printf '%s' "$JR") --rawfile it <(printf '%s' "$INTERNAL") \
+        --rawfile ow <(printf '%s' "$OW") '{
+        apiVersion: "v1", kind: "Secret", type: "Opaque",
+        metadata: {name: "fishing-api-secret", namespace: "fishing"},
+        stringData: {
+          DATABASE_URL: $db, JWT_ACCESS_SECRET: $ja, JWT_REFRESH_SECRET: $jr,
+          INTERNAL_TOKEN_SECRET: $it, OPENWEATHER_API_KEY: $ow}}' | seal "$API"
+
+      jq -n --rawfile db <(printf '%s' "$DATABASE_URL_DIRECT") '{
+        apiVersion: "v1", kind: "Secret", type: "Opaque",
+        metadata: {name: "fishing-api-migrate-secret", namespace: "fishing"},
+        stringData: {DATABASE_URL_DIRECT: $db}}' | seal "$MIG"
+      echo "OK: $API $MIG"
+    )
+
+    check_enc() {
+      ruby -ryaml -e '
+        rule = YAML.load_file(".sops.yaml")["creation_rules"][0]
+        abort "NG: .sops.yaml の先頭のルールが apps/ 用でない" unless rule["path_regex"].start_with?("^apps/")
+        want = rule["age"].split(",").map(&:strip).sort
+        ok = true
+        ARGV.each do |f|
+          d = YAML.load_file(f)
+          s = d["sops"] || {}
+          vals = %w[data stringData].flat_map { |k| (d[k] || {}).to_a }
+          puts "#{f}: #{d["metadata"]["name"]} (#{d["metadata"]["namespace"]})"
+          vals.each { |k, _| puts "  #{k}" }
+          plain = vals.reject { |_, v| v.to_s.start_with?("ENC[AES256_GCM,") }.map(&:first)
+          got = (s["age"] || []).map { |a| a["recipient"] }.sort
+          bad = []
+          bad << "キーが無い" if vals.empty?
+          bad << "暗号化されていないキー: #{plain.join(" ")}" unless plain.empty?
+          bad << "受取人が .sops.yaml の先頭のルールと違う" unless got == want
+          bad << "mac か lastmodified が無い" unless s["mac"] && s["lastmodified"]
+          ok &&= bad.empty?
+          puts bad.empty? ? "  OK" : "  NG: #{bad.join(" / ")}"
+        end
+        exit ok
+      ' "$@"
+    }
+
+    check_same_token() (
+      set -euo pipefail
+      a=$(get "$APP" INTERNAL_TOKEN_SECRET); b=$(get "$API" INTERNAL_TOKEN_SECRET)
+      if [ -n "$a" ] && [ "$a" = "$b" ]; then echo 'INTERNAL_TOKEN_SECRET OK'; else echo 'INTERNAL_TOKEN_SECRET NG'; exit 1; fi
+    )
+
+    wire_api_secrets() (
+      set -euo pipefail
+      d=apps/fishing-api
+      sed -i.bak -e 's/^resources: \[\]$/resources:/' -e 's/^#  - /  - /' "$d/secrets/kustomization.yaml"
+      rm "$d/secrets/kustomization.yaml.bak"
+      for pair in "$API:$d/app/deployment.yaml" "$MIG:$d/db-migrate/job.yaml"; do
+        ts=$(sed -nE 's/^ *lastmodified: *"?([^"]+)"?$/\1/p' "${pair%%:*}")
+        [ -n "$ts" ]
+        sed -i.bak -E "s|(fishing-infra/secret-lastmodified: ).*|\1\"$ts\"|" "${pair#*:}"
+        rm "${pair#*:}.bak"
+      done
+    )
+  fi
+fi
 ```
 
 ### A. Next の Secret を移す（#16 と共通）
