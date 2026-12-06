@@ -159,5 +159,13 @@ class Ingress(unittest.TestCase):
                     self.assertNotRegex(json.dumps(doc["spec"]), r'"name": "fishing-api"', path)
 
 
+class DocsMap(unittest.TestCase):
+    # docs/README.md の地図が、実在しないパスを指していない
+    def test_map_links_exist(self):
+        text = (ROOT / "docs/README.md").read_text()
+        for link in re.findall(r"\]\((?!https?:)([^)#]+)\)", text):
+            self.assertTrue((ROOT / "docs" / link).exists(), link)
+
+
 if __name__ == "__main__":
     unittest.main()

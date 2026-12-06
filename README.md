@@ -1,7 +1,7 @@
 # fishing-infra
 
 Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）と
-`Fishing-api`（Go）が共有する基盤を管理するリポジトリ。
+`Fishing-api`（Go）が共有する基盤を管理するリポジトリ。何がどこにあるかは [docs/README.md](docs/README.md)。
 
 ## 所有の境界
 
