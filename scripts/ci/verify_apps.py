@@ -5,6 +5,7 @@
 暗号化ファイルの値は、失敗の出力にも出さない（public なログに残るため）。
 """
 
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,7 @@ PATH_KEYS = {k.casefold(): k for k in (
     "path", "env", "envs", "files", *PLUGIN_FIELDS)}
 ISSUER = "https://token.actions.githubusercontent.com"
 ANNOTATION = "fishing-infra/secret-lastmodified"
+FILES_ANNOTATION = "fishing-infra/app-files-sha256"
 REGISTRY = "ghcr.io/kazumadev619-dev/"
 
 # ディレクトリごとの、許すイメージと署名者の組。ここに無い apps/<名前>/ はイメージを持てない。
@@ -38,8 +40,11 @@ APPS = {
         # probe が DB を叩くと Neon の autosuspend が止まる（FishingConditionsApp#187）
         "probe_path": "/healthz",
         "configmap": "fishing-app-config",
+        # OTEL_EXPORTER_OTLP_ENDPOINT が無いと、トレースとメトリクスが静かに送られなくなる（FishingConditionsApp#283）
         "config_keys": ["NODE_ENV", "LOG_LEVEL", "AUTH_URL", "NEXTAUTH_URL",
-                        "AUTH_TRUST_HOST", "REDIS_URL"],
+                        "AUTH_TRUST_HOST", "REDIS_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"],
+        # この段のファイル全体の sha256 を、Pod テンプレートの注釈に持つ（fishing-infra#12 の 4）
+        "files_hash_dir": "app",
         # https でないとセッション Cookie の Secure が外れる（FishingConditionsApp#134）
         "https_keys": ["AUTH_URL"],
     },
@@ -314,6 +319,34 @@ def check_annotations(app, docs):
     return errors
 
 
+def files_sha256(directory):
+    """directory のファイル全体の sha256。
+    (cd <dir> && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256) と同じ値。"""
+    lines = "".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(directory).as_posix()}\n"
+        for p in sorted((q for q in directory.rglob("*") if q.is_file()),
+                        key=lambda q: ("./" + q.relative_to(directory).as_posix()).encode())
+    )
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def check_files_hash(root, app, docs):
+    """Pod テンプレートの注釈が、段のファイルの今のハッシュと同じか。
+    config.env だけを変えた PR でも、Pod テンプレートが変わってスモークテストが流れ直すようにする。"""
+    sub = (APPS.get(app) or {}).get("files_hash_dir")
+    directory = root / "apps" / app / sub if sub else None
+    if not directory or not directory.is_dir():
+        return []
+    want = files_sha256(directory)
+    seen = [((t.get("metadata") or {}).get("annotations") or {}).get(FILES_ANNOTATION)
+            for _, t in pod_templates(docs)]
+    seen = [v for v in seen if v is not None]
+    if not seen:
+        return [f"apps/{app}: {FILES_ANNOTATION} の注釈を持つ Pod テンプレートが無い"]
+    return [f"apps/{app}: 注釈 {FILES_ANNOTATION} が apps/{app}/{sub}/ の今の sha256 と違う"
+            for v in seen if v != want]
+
+
 def check_workload(app, docs):
     rule = APPS.get(app)
     if not rule:
@@ -361,6 +394,7 @@ def verify(root):
         errors += check_images(app, docs)
         errors += check_annotations(app, docs)
         errors += check_workload(app, docs)
+        errors += check_files_hash(root, app, docs)
     return errors
 
 

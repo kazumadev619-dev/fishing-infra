@@ -5,6 +5,7 @@
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -86,7 +87,7 @@ PROBE_AND_ENV = """          envFrom:
 
 CONFIG = "".join(
     f"{k}=https://example.test\n"
-    for k in "NODE_ENV LOG_LEVEL AUTH_URL NEXTAUTH_URL AUTH_TRUST_HOST REDIS_URL".split()
+    for k in "NODE_ENV LOG_LEVEL AUTH_URL NEXTAUTH_URL AUTH_TRUST_HOST REDIS_URL OTEL_EXPORTER_OTLP_ENDPOINT".split()
 )
 
 
@@ -112,7 +113,15 @@ def good_tree():
         ),
         base + "app/config.env": CONFIG,
         base + "app/deploy.yaml": workload("Deployment", "fishing-app", APP, extra=PROBE_AND_ENV),
+        base + "smoke/kustomization.yaml": kustomization(["job.yaml"], [(APP, D1)]),
+        base + "smoke/job.yaml": smoke_job("unset"),
     }
+
+
+def smoke_job(files_hash):
+    return workload("Job", "smoke", APP).replace(
+        'secret-lastmodified: "%s"\n' % STAMP,
+        'secret-lastmodified: "%s"\n        fishing-infra/app-files-sha256: "%s"\n' % (STAMP, files_hash))
 
 
 API = "ghcr.io/kazumadev619-dev/fishing-api"
@@ -168,6 +177,10 @@ class Verify(Base):
         files = good_tree()
         files.update(change or {})
         self.write(files)
+        if "apps/fishing-app/smoke/job.yaml" not in (change or {}):
+            # app/ を変えるテストでも、注釈は今の app/ の値にそろえておく
+            self.write({"apps/fishing-app/smoke/job.yaml":
+                        smoke_job(verify_apps.files_sha256(self.root / "apps/fishing-app/app"))})
         return "\n".join(verify_apps.verify(self.root))
 
     def test_no_apps_passes(self):
@@ -408,6 +421,32 @@ class Verify(Base):
         bad = PROBE_AND_ENV.replace("/healthz", "/readyz")
         out = self.errors({"apps/fishing-app/app/deploy.yaml": workload("Deployment", "fishing-app", APP, extra=bad)})
         self.assertIn("probe", out)
+
+    def test_missing_otel_endpoint_fails(self):
+        out = self.errors({"apps/fishing-app/app/config.env": CONFIG.replace("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_X")})
+        self.assertIn("ConfigMap に OTEL_EXPORTER_OTLP_ENDPOINT が無い", out)
+
+    def test_stale_files_hash_fails(self):
+        # config.env だけを変えて、注釈を書き換え忘れた PR
+        self.errors()
+        (self.root / "apps/fishing-app/app/config.env").write_text(CONFIG + "EXTRA=1\n")
+        out = "\n".join(verify_apps.verify(self.root))
+        self.assertIn("app-files-sha256 が apps/fishing-app/app/ の今の sha256 と違う", out)
+
+    def test_missing_files_hash_annotation_fails(self):
+        out = self.errors({"apps/fishing-app/smoke/job.yaml": workload("Job", "smoke", APP)})
+        self.assertIn("app-files-sha256 の注釈を持つ Pod テンプレートが無い", out)
+
+    def test_files_hash_equals_the_documented_shell_command(self):
+        tool = shutil.which("sha256sum") or shutil.which("shasum")
+        if not tool:
+            self.skipTest("sha256sum も shasum も無い")
+        self.errors()
+        directory = self.root / "apps/fishing-app/app"
+        cmd = f"find . -type f | LC_ALL=C sort | xargs {tool}{'' if 'sha256sum' in tool else ' -a 256'} | " \
+              f"{tool}{'' if 'sha256sum' in tool else ' -a 256'} | cut -c1-64"
+        done = subprocess.run(cmd, shell=True, cwd=directory, capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.strip(), verify_apps.files_sha256(directory))
 
     def test_configmap_as_files_fails(self):
         out = self.errors({"apps/fishing-app/app/kustomization.yaml": kustomization(
