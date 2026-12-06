@@ -66,7 +66,7 @@ clusterEvents:
 podLogsViaLoki:
   enabled: true
   collector: alloy
-  namespaces: [fishing]
+  namespaces: [fishing, cloudflared, flux-system]
 
 # redis_exporter など、k8s.grafana.com/scrape: "true" の注釈が付いた Pod を拾う
 annotationAutodiscovery:
@@ -102,5 +102,7 @@ applicationObservability:
 telemetryServices:
   kube-state-metrics:
     deploy: true
+    # Secret のメトリクス（kube_secret_*）は使っていないので、集めず、読む権限も持たせない（#14）
+    collectorsExclude: [secrets]
   node-exporter:
     deploy: true
