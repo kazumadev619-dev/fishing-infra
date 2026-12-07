@@ -83,6 +83,7 @@ rm /tmp/fishing-step0.sh
 ```
 
 `declare -F | wc -l` が `10`（定義された関数の数）なら成功。
+`10` でなければ先に進まず、`exit` して、新しい `bash --norc` で手順 0 からやり直す。
 
 ブロックの先頭は、値の変数（`DATABASE_URL` など）が親シェルで定義済みなら、名前だけ出して解除する（値は出さない）。
 解除できないとき（readonly）は `NG` を出し、**関数を 1 つも定義しない**。ブロック全体が 1 つの `if` になっている。
@@ -313,11 +314,18 @@ git status --short
 - `INTERNAL_TOKEN_SECRET OK`
 - Secret の名前が `fishing-api-secret` と `fishing-api-migrate-secret`
 - 注釈が `unset` でなく、時刻になっている
-- 変わったのは次の D の5ファイルだけ（ほかに未追跡の `apps/fishing-app/`）
+- 変わったのは次の5ファイルだけ（ほかに未追跡の `apps/fishing-app/`）
+  - `apps/fishing-api/secrets/secret.enc.yaml`
+  - `apps/fishing-api/secrets/migrate-secret.enc.yaml`
+  - `apps/fishing-api/secrets/kustomization.yaml`
+  - `apps/fishing-api/app/deployment.yaml`
+  - `apps/fishing-api/db-migrate/job.yaml`
+- `*.enc.yaml.tmp` と `*.yaml.bak`（途中で止めた残り）が出ていても、D の1行目で消える
 
 ### D. コミットと PR
 
 ```bash
+find apps/fishing-api -type f \( -name '*.enc.yaml.tmp' -o -name '*.yaml.bak' \) -delete
 git add apps/fishing-api
 git commit -m '🔒️ feat: fishing-api の Secret を足す #17'
 git push -u origin 'feat/#17_fishing-api-secrets'
