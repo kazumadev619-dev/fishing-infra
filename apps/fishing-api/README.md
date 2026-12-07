@@ -3,9 +3,9 @@
 Fishing-api を Pi の k3s で動かすための定義。クラスタの中の Flux が fishing-infra の main を
 段ごとに適用する。設計は [fishing-infra#12](https://github.com/kazumadev619-dev/fishing-infra/issues/12)。
 
-**下書き。** 名前と置き方は `clusters/pi/` の定義（[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14)）に
-合わせている。fishing-api の Flux の Kustomization（`clusters/pi/fishing-api-flux.yaml`）と適用の手順は
-[#25](https://github.com/kazumadev619-dev/fishing-infra/pull/25) が main に入るまで無い。
+名前と置き方は `clusters/pi/` の定義（[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14)）に
+合わせている。fishing-api の Flux の Kustomization は `clusters/pi/fishing-api-flux.yaml`、
+適用の手順は `clusters/pi/README.md` の「fishing-api の段 1〜3 を適用する」にある。
 
 | 段 | ディレクトリ | Flux の Kustomization | 中身 |
 |---|---|---|---|
