@@ -1,0 +1,43 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:weekly", "helpers:pinGitHubActionDigests"],
+  "timezone": "Asia/Tokyo",
+  "semanticCommits": "disabled",
+  "commitMessagePrefix": "⬆️ package:",
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 10,
+  "labels": ["dependencies"],
+  "assignees": ["kazumadev619-dev"],
+  "osvVulnerabilityAlerts": true,
+  "description": "apps/ のイメージは .github/workflows/update-images.yml が digest で固定するので対象外。platformAutomerge は false のままにする（GitHub の auto-merge は必須のチェックしか待たないので、Renovate 自身がすべてのチェックの成功を確かめてからマージする）",
+  "ignorePaths": ["apps/**"],
+  "platformAutomerge": false,
+  "kubernetes": {
+    "managerFilePatterns": ["/^manifests/.+\\.yaml$/"]
+  },
+  "packageRules": [
+    {
+      "description": "パッチとマイナーは1本の PR にまとめ、チェックが通れば merge commit で自動マージする",
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "all non-major dependencies",
+      "automerge": true,
+      "automergeStrategy": "merge-commit"
+    },
+    {
+      "description": "メジャーとパッケージの置き換えは個別 PR。Dependency Dashboard で承認したものだけ作る",
+      "matchUpdateTypes": ["major", "replacement"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "cloudflared の版は年.月.番号で、年が変わるとメジャー扱いになる。修正版を見落とさないよう承認を待たずに PR を作る（マージは手動のまま）",
+      "matchPackageNames": ["cloudflare/cloudflared"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": false
+    },
+    {
+      "description": "Docker Hub は公開日時（releaseTimestamp）を返さないことがあり、そのままでは minimumReleaseAge の pending が終わらない。公開日時が無い版だけ待たずに扱い、ある版は従来どおり3日待つ",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    }
+  ]
+}

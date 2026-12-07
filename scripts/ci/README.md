@@ -87,6 +87,8 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
    （このルールセットは管理者に適用されず、バイパスの操作も要らない）。`exempt` はこのルールセットの中だけに効き、
    5 の (a) と (b) は外れない。管理者以外（手順1の App を含む）は main を更新できない。
    どのルールセットの Bypass list にも App を足さない。
+   例外は Renovate アプリだけで、(b) と `main-update-admin-only` に「For pull requests only」で足す
+   （`renovate.json` の自動マージに要る。(a) には足さない）。足したあとは、下の表の `bypass_actors` に1件ずつ増える。
 7. Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」は
    無効のままにする。
 
