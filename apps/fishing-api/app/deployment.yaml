@@ -24,7 +24,7 @@ spec:
         app.kubernetes.io/name: fishing-api
       annotations:
         # secret.enc.yaml の sops.lastmodified にそろえる（../README.md）
-        fishing-infra/secret-lastmodified: unset
+        fishing-infra/secret-lastmodified: "2026-12-07T13:48:01Z"
     spec:
       automountServiceAccountToken: false
       # preStop の 5 秒と Go の停止期限 20 秒を、この 30 秒に収める（Fishing-api#63）
