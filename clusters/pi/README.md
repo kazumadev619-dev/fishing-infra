@@ -619,15 +619,12 @@ Pi ではなく、Docker の k3s v1.34.6+k3s1 で確かめた（2026-12-06）。
   server-side apply では、別の名前の作成も拒否される
 - 使い捨ての鍵とテスト用の git サーバーで、復号となりすましの適用。`serviceAccountName` を外すと拒否される
 - cloudflared の定義が PSA restricted と ResourceQuota を通る（認証情報はダミー）
-<<<<<<< HEAD
 - fishing-api の Role でなりすます `prune: true` の Kustomization（中身は公開のサンプル、Flux v2.10.1）で、
   定義から外した Service の削除が `PruneFailed` になり、手で消すと Ready に戻る。Kustomization の削除は
   終わらず、finalizer を外すと対象を残して消え、適用し直すと Ready になる。reconcile の要求で
   すぐに適用し直される
-=======
 - 監視の権限を絞る構成（#27）: `helm template` で RBAC を描画し、ClusterRole が Alloy 用と kube-state-metrics だけになること。
   install と、旧構成からの `helm upgrade` のあとで、`monitoring` の ServiceAccount が `flux-system` の Secret を読めない（`kubectl auth can-i` が `no`）。
   未確認は Pi での動作（収集・アラート）、node-exporter、`helm uninstall`
->>>>>>> origin/main
 
 Pi の上の資源、Pi の `age` と `sops` の版、実際のトンネルの接続は確かめていない。
