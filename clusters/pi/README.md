@@ -40,7 +40,7 @@ Flux は server-side apply（patch）で適用するので、別の名前は拒�
 | 3 | #21 をマージし、監視を適用する | Pi と Mac（Grafana） |
 | 2b | 古い cloudflared を 0 台にして確かめ、消す | Pi と Mac |
 | 4 | Flux を入れる | Pi |
-| 5 | age 鍵を作り、ルールとテスト用の Secret の PR をマージする | Pi → Mac |
+| 5 | #27 をマージし、監視の権限を絞る（Pi）。そのあと age 鍵を作り、ルールとテスト用の Secret の PR をマージする | Pi → Mac |
 | 6 | 復号となりすましを確かめ、後片付けする | Pi → Mac |
 
 ### 1. k3s の secrets-encryption（Pi）
@@ -256,6 +256,71 @@ kubectl patch kustomization <名前> -n flux-system --type merge -p '{"spec":{"s
 
 ### 5. クラスタの age 鍵
 
+#### 監視の権限を絞る（#27。次の確認の前に済ませる）
+
+監視（k8s-monitoring 4.5.3）の operator と Alloy は、これまで API 経由で `flux-system` の Secret を読めた。
+[`k8s-monitoring-values.yaml`](../../manifests/monitoring/k8s-monitoring-values.yaml) で、operator を `monitoring` の中だけの Role にし、
+Alloy の権限からクラスタ全体の Secret と ConfigMap の読み取りを外した（`monitoring` の中だけ読める）。
+
+**この変更が絞るのは、API 経由の Secret の読み取りだけである。** `monitoring` に残る権限（クラスタ全体には効かない）:
+
+- operator（Role `k8s-monitoring-alloy-operator`）: Secret の読み書き、Deployment・DaemonSet・StatefulSet の作成と更新、Role・RoleBinding の bind と escalate
+- `monitoring` は PSA privileged で、operator はそこにワークロードを作れる。Pi は1台なので、ノードを通じて境界を越えうる点は残る
+
+operator を外す構成に移れば、operator 経由でそうしたワークロードを作られる経路は塞げる。ただし node-exporter や Alloy 自体も、
+ホストの資源に触れる権限で同じノードに残る。この構成のまま運用するか、operator を外す構成に移るかは、オーナーが決める。
+
+**適用は Pi でオーナーが行う。** helm の更新で operator と Alloy が作り直され、メトリクス・ログ・イベントの収集が
+数分止まることがある。アプリをデプロイしていない時間に行う。
+
+収集が止まると、データが無いときに鳴るアラート（`fishing-tunnel-down`、`fishing-redis-down`）が誤って鳴りうる。3分以上の欠測では、`fishing-pi-no-data`（critical）も鳴りうる。
+適用中に Slack に出ても慌てない。作業のあと、収集が戻れば解消する。気になるなら、先に Grafana で silence をかける。
+
+#27 をマージしたあと、**Pi** で `git switch main && git pull`。
+
+1. `./scripts/install-monitoring.sh`。失敗したら 2 に進まず、下の戻し方へ。
+2. 新しい権限が4つとも在ることを確かめる。1つでも無ければ 3 に進まない（古い権限を消すと、Alloy が権限を失う）。
+
+   ```bash
+   kubectl get clusterrole/k8s-monitoring-alloy-scoped clusterrolebinding/k8s-monitoring-alloy-scoped
+   kubectl -n monitoring get role/k8s-monitoring-alloy-secrets rolebinding/k8s-monitoring-alloy-secrets
+   ```
+
+3. 古い Alloy の権限を消す。operator は新しい構成ではクラスタの権限を消せないので、手で消す
+   （消す前は、古い権限が残っていて絞れていない）。既に無ければ、そのまま進んでよい。
+
+   ```bash
+   kubectl delete clusterrolebinding k8s-monitoring-alloy --ignore-not-found
+   kubectl delete clusterrole k8s-monitoring-alloy --ignore-not-found
+   ```
+
+4. `kubectl -n monitoring get pods` がすべて Running。古い権限が無いことを一括で確かめる。
+   出る名前は `k8s-monitoring-alloy-scoped` と `k8s-monitoring-kube-state-metrics` だけ。
+
+   ```bash
+   kubectl get clusterrole,clusterrolebinding | grep k8s-monitoring
+   ```
+
+5. Pod が Running でも、権限が足りずに止まっていることがある。次を確かめる。
+   - 更新の途中は、新しい operator のログの先頭に `forbidden` が残りうる（古い権限を消せずに出る）。
+     3 のあと5分待ってから、その5分の分だけを見る: `kubectl -n monitoring logs deploy/k8s-monitoring-alloy-operator --since=5m` と
+     `kubectl -n monitoring logs ds/k8s-monitoring-alloy -c alloy --since=5m` に `forbidden` が無い。
+   - `kubectl -n monitoring get alloy k8s-monitoring-alloy -o jsonpath='{.status}'` が失敗を示していない。
+   - この下の `can-i` の確認を流し、`monitoring` の ServiceAccount が出ない。
+6. Grafana で、収集が従来どおり届いていること（数分待つ）。手元の k3s では、トークンがダミーで送信は確かめられず、node-exporter も動かせなかった。
+   - メトリクス: node-exporter（`node_*`）、kube-state-metrics（`kube_*`）、kubelet・cAdvisor（`container_*`）
+   - 注釈で拾う redis_exporter（`redis_up`）
+   - アプリの OTLP のトレースと、`traces_span_metrics_*`（5xx のアラートが使う）、`fishing_upstream_request_duration_seconds_count`
+   - ログ: `fishing` に加えて、`cloudflared` と `flux-system`
+   - イベント、アラート（[アラートの README](../../manifests/monitoring/alerts/README.md)）。誤報が収まっていること
+
+戻し方: PR を revert して main を取り直し、`./scripts/install-monitoring.sh`。operator が ClusterRole を持つ構成に戻る。
+`k8s-monitoring-alloy-scoped` が残れば `kubectl delete clusterrolebinding,clusterrole k8s-monitoring-alloy-scoped`。
+`monitoring` の Role と RoleBinding も残れば `kubectl -n monitoring delete rolebinding,role k8s-monitoring-alloy-secrets`
+（`kubectl -n monitoring get rolebinding,role k8s-monitoring-alloy-secrets` で残りを確かめる）。
+
+#### 読める ServiceAccount の確認
+
 **Pi**: 鍵を作る前に、`sops-age` を置く `flux-system` の Secret を誰が読めるかを確かめる。
 `list` と `watch` でも中身まで読めるので、3つとも調べる。対象はすべての namespace の ServiceAccount で、
 `no` 以外の答えだけが出る。
@@ -275,19 +340,9 @@ done
 - Flux: `flux-system` の `source-controller`、`kustomize-controller`
 - k3s の既定の部品（`kube-system`）: `traefik`、`helm-traefik`、`helm-traefik-crd`、`generic-garbage-collector`、
   `namespace-controller`、`resourcequota-controller`（k3s v1.34.6 を手元で起動して確認。Pi では未確認）
-- 監視（`monitoring`、k8s-monitoring 4.5.3）: `k8s-monitoring-alloy-operator`、`k8s-monitoring-alloy`
-  （chart の描画からの見込み。Pi では未確認）。`kube-state-metrics` は手順 3 の適用後は出ない。
+- 監視（`monitoring`）は出ない。出たら、上の「監視の権限を絞る」を済ませていない。出なくても、`monitoring` に残る権限がある（上の節）。
 
-Flux と k3s の部品はクラスタの土台なので、信頼の範囲に含める。監視は判断が要る。
-`k8s-monitoring-alloy-operator` は ClusterRole や ClusterRoleBinding も書き換えられる、実質 cluster-admin 相当の
-権限を持つ。Secret の読み取りだけを外しても境界にならない。次から選ぶ。
-
-- **A（推奨）: 監視を信頼の範囲に含めて進む。** 今でも operator は全権を持ち、監視はクラスタにある Secret の現物を
-  読める。`sops-age` を置いて増えるのは、公開リポジトリに残る `apps/` の暗号文（過去の値を含む）を
-  復号できることである。鍵を更新するまでは、将来の `apps/` の暗号文や、まだ適用していないブランチの暗号文も復号できる。
-- **B: operator の権限を絞る PR を先に入れる。** operator の `ownNamespaceOnly` や `rbac.createClusterRoles` に加え、
-  Alloy の RBAC も変える。変更が大きく、絞った状態で監視が動くかは未検証。
-- **C: operator を使わない構成に移してから進む。** 監視の入れ直しになる。
+#### 鍵の作成
 
 秘密鍵の作成と保管はオーナー。**Claude Code の `!` からは実行しない。** **Pi** の自分の端末で:
 
@@ -564,9 +619,15 @@ Pi ではなく、Docker の k3s v1.34.6+k3s1 で確かめた（2026-12-06）。
   server-side apply では、別の名前の作成も拒否される
 - 使い捨ての鍵とテスト用の git サーバーで、復号となりすましの適用。`serviceAccountName` を外すと拒否される
 - cloudflared の定義が PSA restricted と ResourceQuota を通る（認証情報はダミー）
+<<<<<<< HEAD
 - fishing-api の Role でなりすます `prune: true` の Kustomization（中身は公開のサンプル、Flux v2.10.1）で、
   定義から外した Service の削除が `PruneFailed` になり、手で消すと Ready に戻る。Kustomization の削除は
   終わらず、finalizer を外すと対象を残して消え、適用し直すと Ready になる。reconcile の要求で
   すぐに適用し直される
+=======
+- 監視の権限を絞る構成（#27）: `helm template` で RBAC を描画し、ClusterRole が Alloy 用と kube-state-metrics だけになること。
+  install と、旧構成からの `helm upgrade` のあとで、`monitoring` の ServiceAccount が `flux-system` の Secret を読めない（`kubectl auth can-i` が `no`）。
+  未確認は Pi での動作（収集・アラート）、node-exporter、`helm uninstall`
+>>>>>>> origin/main
 
 Pi の上の資源、Pi の `age` と `sops` の版、実際のトンネルの接続は確かめていない。

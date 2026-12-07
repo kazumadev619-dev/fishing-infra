@@ -11,7 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from verify_apps import APPS, load, verified
+from verify_apps import APPS, FILES_ANNOTATION, files_sha256, load, verified
 
 TAG = re.compile(r"sha-[0-9a-f]{7}-(\d+)-(\d+)")
 MAX_CANDIDATES = 10
@@ -50,6 +50,27 @@ def image_entries(root, app):
                     yield path.parent, entry["name"], entry.get("newTag", "")
 
 
+FILES_LINE = re.compile(
+    rf"^([ \t-]*[\"']?{re.escape(FILES_ANNOTATION)}[\"']?:[ \t]*)([\"']?)[^\s\"'#]*\2[ \t]*$", re.M)
+
+
+def refresh_files_hash(root, app):
+    """app/ の digest を書き換えたので、注釈 app-files-sha256 を今の値にそろえる（verify が確かめる）。
+    ハッシュの計算元（app/ など）と、コメント行は書き換えない。"""
+    sub = APPS[app].get("files_hash_dir")
+    source = root / "apps" / app / sub if sub else None
+    if not source or not source.is_dir():
+        return
+    now = files_sha256(source)
+    for path in (p for suffix in ("*.yaml", "*.yml") for p in (root / "apps" / app).rglob(suffix)):
+        if source in path.parents:
+            continue
+        text = path.read_text()
+        new = FILES_LINE.sub(lambda m: f"{m[1]}{m[2]}{now}{m[2]}", text)
+        if new != text:
+            path.write_text(new)
+
+
 def marker(digests):
     joined = "\n".join(f"{n}@{d}" for n, d in sorted(digests.items()))
     return f"<!-- images:{hashlib.sha256(joined.encode()).hexdigest()} -->"
@@ -70,6 +91,7 @@ def update(root, app):
     if not run("git", "status", "--porcelain", "--", f"apps/{app}", cwd=root):
         print(f"{app}: {tag} は適用済み")
         return
+    refresh_files_hash(root, app)
 
     branch = f"chore/update-{app}"
     # head=<owner>:<branch> で自分のリポジトリのブランチだけを、全ページ読む。
