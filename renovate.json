@@ -35,9 +35,12 @@
       "dependencyDashboardApproval": false
     },
     {
-      "description": "Docker Hub は公開日時（releaseTimestamp）を返さないことがあり、そのままでは minimumReleaseAge の pending が終わらない。公開日時が無い版だけ待たずに扱い、ある版は従来どおり3日待つ",
+      "description": "cloudflared はタグが多く、匿名の Docker Hub では公開日時が取れないことがある。保留が続かないよう公開日時の無い版も扱い、3日の待ちが効かないので自動マージせず別の PR にする（マージ前に公開から3日以上を確かめる）。このルールはパッチとマイナーのルールより後に置く",
       "matchDatasources": ["docker"],
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
+      "matchPackageNames": ["cloudflare/cloudflared"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "groupName": "cloudflared",
+      "automerge": false
     }
   ]
 }
