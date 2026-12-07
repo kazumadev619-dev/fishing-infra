@@ -6,13 +6,13 @@
 
 ## 始める前の条件
 
-次が main に入っていること（2026-12-06 時点の状態を付ける）。
+次が main に入っていること（2026-12-07 時点）。
 
 1. #14 の【承認】: クラスタの age 鍵を作り、`.sops.yaml` の**先頭**に `apps/` 用のルールを足した PR
    （#23 の `clusters/pi/README.md` の手順 5・6）。**main に入った**（`.sops.yaml` の先頭に `apps/` のルールがある）
 2. #19（`apps/` の検証の CI）。**main に入った**（`scripts/ci/verify_apps.py`）
-3. #10（`apps/fishing-api/`）。**未マージ**
-4. #25（`clusters/pi/README.md` の「fishing-api の段 1〜3 を適用する」）。**未マージ**（適用は #25 の手順。この文書の手順は #25 の適用の前に済ませる）
+3. #10（`apps/fishing-api/`）。**main に入った**
+4. #25（`clusters/pi/README.md` の「fishing-api の段 1〜3 を適用する」）。**main に入った**（適用は #25 の手順。この文書の手順は #25 の適用の前に済ませる）
 
 ほかに要るもの
 
@@ -25,11 +25,11 @@
 
 | ファイル | 入れる PR |
 |---|---|
-| `apps/fishing-api/secrets/secret.enc.yaml`、`migrate-secret.enc.yaml` | #10 のマージのあとに main から作る新しい PR（#17 の Secret の PR）。#25 の適用の前にマージする |
+| `apps/fishing-api/secrets/secret.enc.yaml`、`migrate-secret.enc.yaml` | main から作る新しい PR（#17 の Secret の PR）。#25 の適用の前にマージする |
 | `apps/fishing-app/secrets/secret.enc.yaml` | #16 の `apps/fishing-app/` を足す PR |
 
 `apps/` 用のルールが main に入る前には暗号化しない。クラスタの鍵が受取人に入らず、Flux が復号できない。
-#10 の PR には入れない（マニフェストのレビューと、オーナーが値を扱う作業を分ける）。
+#10 の PR には入れていない（マニフェストのレビューと、オーナーが値を扱う作業を分ける）。
 
 ## キーの一覧
 
@@ -306,9 +306,7 @@ exit
 適用は #25 の `clusters/pi/README.md`「fishing-api の段 1〜3 を適用する」（空の Secret を先に作り、
 段1の Flux が値を入れる）。適用したあとの `sslmode` と `INTERNAL_TOKEN_SECRET` の確認は
 `apps/fishing-api/README.md`。`sops -d` の出力を `kubectl apply` に渡さない。
-`apps/fishing-api/README.md` の「Secret」の `sops edit` の手順はこの文書で置き換える。
-README の節は #10 のマージのあとに、#10 を担当した bot が README だけの別の PR で、この文書への参照に差し替える
-（Secret の PR より先に出し、マージはオーナー）。#10 のブランチは変えない。差し替わるまでは、この文書に従う。
+`apps/fishing-api/README.md` の「Secret」の節は、この文書への参照にしてある。
 
 本番の `fishing-app-secret` に `INTERNAL_TOKEN_SECRET` が入るのは、#16 の切り替えのときである。
 それまでは、`apps/fishing-api/README.md` の2つの Secret の比較は `NG` になる。Next が Go への中継を

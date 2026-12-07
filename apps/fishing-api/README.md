@@ -34,83 +34,42 @@ Fishing-api の Dockerfile と、次の点で合わせる。
 
 ## Secret
 
-平文のファイルは作らない。値を扱うのはオーナーだけ。Claude Code の `!` からは実行せず、
-自分のターミナルで `sops edit` を開く。
+平文のファイルは作らない。値を扱うのはオーナーだけで、自分の端末の bash で行う。Claude Code の `!` からは実行しない。
+暗号化の手順（bash の関数を貼って流す）は [`docs/fishing-api-secrets.md`](../../docs/fishing-api-secrets.md) にある。
+`sops edit` は使わない（編集の間、平文の一時ファイルができる）。
 
 `apps/` の暗号化ファイルは、[`.sops.yaml`](../../.sops.yaml) の先頭にある `apps/` 用のルール
-（`^apps/.*secret[^/]*\.enc\.yaml$`。受取人にクラスタの鍵が入り、CI 鍵は入らない。
-`clusters/pi/README.md` の手順 5）で暗号化する。ファイル名はこの正規表現に合わせる（`secret` を含み
-`.enc.yaml` で終わる）。合わないと `manifests/` 用のルールにも当たらず、`sops` がエラーになる。
-誤って別の受取人で暗号化した場合は、push する前に `sops updatekeys <ファイル>` で受取人を合わせる。暗号化ファイルは [#10](https://github.com/kazumadev619-dev/fishing-infra/pull/10) には
-入れず、そのマージのあとの別の PR で足す。
+（`^apps/.*secret[^/]*\.enc\.yaml$`。受取人にクラスタの鍵が入り、CI 鍵は入らない）で暗号化する。
+ファイル名はこの正規表現に合わせる（`secret` を含み `.enc.yaml` で終わる）。暗号化ファイルは、
+マニフェストの PR とは別の PR で足す。
 
-```bash
-sops edit apps/fishing-api/secrets/secret.enc.yaml
-```
+| ファイル | キー | 入れる値 |
+|---|---|---|
+| `secrets/secret.enc.yaml`（`fishing-api-secret`） | `DATABASE_URL` | Neon の `fishing_app_rw` の pooled 接続。`sslmode=verify-full` |
+| 同上 | `JWT_ACCESS_SECRET` | 乱数。段9 まで使わないが、無いと起動しない |
+| 同上 | `JWT_REFRESH_SECRET` | 同上（別の値） |
+| 同上 | `INTERNAL_TOKEN_SECRET` | 32 バイト以上の乱数。FishingConditionsApp の Secret と**同じ値** |
+| 同上 | `OPENWEATHER_API_KEY` | OpenWeather の API キー。Next のキー名 `OPENWEATHERMAP_API_KEY` とは違う |
+| `secrets/migrate-secret.enc.yaml`（`fishing-api-migrate-secret`） | `DATABASE_URL_DIRECT` | Neon のオーナーの direct 接続（pooler を通さない）。`sslmode=verify-full` |
 
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fishing-api-secret
-  namespace: fishing
-type: Opaque
-stringData:
-  DATABASE_URL: ""
-  JWT_ACCESS_SECRET: ""
-  JWT_REFRESH_SECRET: ""
-  INTERNAL_TOKEN_SECRET: ""
-  OPENWEATHER_API_KEY: ""
-```
-
-```bash
-sops edit apps/fishing-api/secrets/migrate-secret.enc.yaml
-```
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fishing-api-migrate-secret
-  namespace: fishing
-type: Opaque
-stringData:
-  DATABASE_URL_DIRECT: ""
-```
-
-| キー | 入れる値 |
-|---|---|
-| `DATABASE_URL` | Neon の `fishing_app_rw` の pooled 接続。`sslmode=verify-full` |
-| `JWT_ACCESS_SECRET` | 乱数。段9 まで使わないが、無いと起動しない |
-| `JWT_REFRESH_SECRET` | 同上（別の値） |
-| `INTERNAL_TOKEN_SECRET` | 32 バイト以上の乱数。FishingConditionsApp の Secret と**同じ値** |
-| `OPENWEATHER_API_KEY` | OpenWeather の API キー。Next のキー名 `OPENWEATHERMAP_API_KEY` とは違う |
-| `DATABASE_URL_DIRECT` | Neon のオーナーの direct 接続（pooler を通さない）。`sslmode=verify-full` |
-
-- 接続文字列に `sslaccept` は付けない（Prisma 用の指定で、pgx は受け付けない）。
-- Next の値をコピーするときは、`sslmode=require` を `verify-full` に直す。
+- 接続文字列は、Neon が出すものをそのまま貼る。`sslmode=require` は手順の関数が `verify-full` に直し、
+  `channel_binding=require` を外す。手では直さない。
+- `sslaccept`（Prisma 用）が付いた文字列は、関数が `NG` にする。
 - `GOOGLE_MAPS_API_KEY` と `RESEND_API_KEY` は、無くても起動する。使う段で足す。
-
-作ったら、同じ PR で次の2つをする。
-
-1. `secrets/kustomization.yaml` の `resources` に2つのファイルを足す（`[]` を消す）
-2. 下の「Secret を変えるとき」の注釈を書く
+- `secrets/kustomization.yaml` の `resources` と、下の注釈は、手順の `wire_api_secrets` が直す。
 
 ### Secret を変えるとき
 
 Pod は起動時にしか Secret を読まない。同じ PR で、読む側の Pod テンプレートの注釈
-`fishing-infra/secret-lastmodified` を、暗号化ファイルの `sops.lastmodified` にそろえる。
+`fishing-infra/secret-lastmodified` を、暗号化ファイルの `sops.lastmodified` にそろえる
+（手順の `wire_api_secrets` が書く）。
 
 | 暗号化ファイル | 注釈を直すファイル |
 |---|---|
 | `secrets/secret.enc.yaml` | `app/deployment.yaml` |
 | `secrets/migrate-secret.enc.yaml` | `db-migrate/job.yaml` |
 
-時刻は復号せずに読める。
-
-```bash
-grep -E '^ *lastmodified:' apps/fishing-api/secrets/secret.enc.yaml
-```
+値を直すときも、同じ文書の手順（`make_api_secrets` を流し直す）で行う。`sops set` と `sops edit` は使わない。
 
 `INTERNAL_TOKEN_SECRET` を変えるときは Next の Secret も直し、両方の Pod を入れ替える。
 両方が入れ替わるまで、中継したリクエストは失敗する。
