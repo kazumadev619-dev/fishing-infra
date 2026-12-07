@@ -4,7 +4,7 @@ Fishing-api を Pi の k3s で動かすための定義。クラスタの中の F
 段ごとに適用する。設計は [fishing-infra#12](https://github.com/kazumadev619-dev/fishing-infra/issues/12)。
 
 **下書き。** 名前と置き方は `clusters/pi/` の定義（[fishing-infra#14](https://github.com/kazumadev619-dev/fishing-infra/issues/14)）に
-合わせている。`clusters/pi/` は [#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) と
+合わせている。fishing-api の Flux の Kustomization（`clusters/pi/fishing-api-flux.yaml`）と適用の手順は
 [#25](https://github.com/kazumadev619-dev/fishing-infra/pull/25) が main に入るまで無い。
 
 | 段 | ディレクトリ | Flux の Kustomization | 中身 |
@@ -37,12 +37,11 @@ Fishing-api の Dockerfile と、次の点で合わせる。
 平文のファイルは作らない。値を扱うのはオーナーだけ。Claude Code の `!` からは実行せず、
 自分のターミナルで `sops edit` を開く。
 
-**`apps/` 用のルールが main の [`.sops.yaml`](../../.sops.yaml) の先頭に入るまで、暗号化しない**
-（[#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) の `clusters/pi/README.md` の手順 5・6）。ルールが無いまま暗号化すると、クラスタの鍵が受取人に入らず、
-Flux が復号できない。[#23](https://github.com/kazumadev619-dev/fishing-infra/pull/23) の
-`.sops.yaml` では、ルールが無い間は `apps/` のファイルに当たるルールが無く、`sops` がエラーになる。
-誤って先に暗号化した場合は、ルールが main に入ったあと、push する前に `sops updatekeys <ファイル>` で
-受取人を合わせる。暗号化ファイルは [#10](https://github.com/kazumadev619-dev/fishing-infra/pull/10) には
+`apps/` の暗号化ファイルは、[`.sops.yaml`](../../.sops.yaml) の先頭にある `apps/` 用のルール
+（`^apps/.*secret[^/]*\.enc\.yaml$`。受取人にクラスタの鍵が入り、CI 鍵は入らない。
+`clusters/pi/README.md` の手順 5）で暗号化する。ファイル名はこの正規表現に合わせる（`secret` を含み
+`.enc.yaml` で終わる）。合わないと `manifests/` 用のルールにも当たらず、`sops` がエラーになる。
+誤って別の受取人で暗号化した場合は、push する前に `sops updatekeys <ファイル>` で受取人を合わせる。暗号化ファイルは [#10](https://github.com/kazumadev619-dev/fishing-infra/pull/10) には
 入れず、そのマージのあとの別の PR で足す。
 
 ```bash
@@ -161,7 +160,7 @@ done
    の手順 (a)(b) を済ませる。deploy は同じ手順の (c) が終わるまで止めておく。deploy は Prisma の
    `db-migrate` Job を流すので、間に流れると、比べたスキーマが変わるか、両方からスキーマを変える。
    Next を Flux でデプロイしている場合も、Prisma の Job が流れないようにする。
-3. 同じ節の「適用の前にそろえるもの」をそろえる。上の「Secret」の暗号化ファイルを足した PR が main に
+3. 同じ節の「適用の前にそろえるもの」をそろえる（deploy を止めていることを含む）。上の「Secret」の暗号化ファイルを足した PR が main に
    入っていて、`db-migrate/` と `app/` の `images` が使うタグと digest になっていること。
 4. 同じ節の「手順」のとおり、空の Secret `fishing-api-secret` と `fishing-api-migrate-secret` を作り、
    Flux の Kustomization `fishing-api-secrets`、`fishing-api-db-migrate`、`fishing-api` を適用して、
@@ -169,7 +168,7 @@ done
 5. 下の「適用したあとの確認」と「確認: probe と NetworkPolicy」を通す。
 6. 手順書の (c) を終える。段2 の Job が本番で成功したことを確かめてから、FishingConditionsApp の
    Prisma の `db-migrate` Job を外す。外す変更が反映されるまで Prisma の Job は流さず、deploy を
-   再開しない。
+   再開しない。同じ README の「(c) を終えて deploy を再開する」の順にする。
 
 手順 2 以降のどこで途中でやめても、失敗しても、手順書の「後片付け」に従う。
 
@@ -180,7 +179,8 @@ Pi に開発者の age 鍵が要るうえ、client-side apply の注釈に平文
 
 - migrate の Job が失敗すると段3 は適用されず、旧い Pod が残る
   （`kubectl -n fishing logs job/fishing-api-db-migrate`）。直したタグを main に入れる。
-  同じタグで流し直すときは、オーナーが Pi で Job を消す（Flux が作り直す）。
+  同じタグで流し直すときは、オーナーが Pi で Job を消す（Flux が作り直す。待ち時間と reconcile の要求は
+  `clusters/pi/README.md` の「失敗したときと戻し方」）。
 - 戻すのは git の revert。DB のスキーマは戻らないので、migration はひとつ前のアプリでも
   動く形にする。
 - 緊急に止めるときは suspend する。`kubectl delete kustomization` と
