@@ -1,0 +1,72 @@
+# fishing-api の段 1〜3 を適用する Flux の Kustomization（#12 の 4、#17）。
+# kustomization.yaml の resources には入れない。入れると `kubectl apply -k clusters/pi` のたびに
+# suspend: true に戻る。適用の手順は README.md。
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fishing-api-secrets
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: fishing-infra
+  path: ./apps/fishing-api/secrets
+  targetNamespace: fishing
+  serviceAccountName: fishing-api
+  interval: 30m
+  retryInterval: 2m
+  timeout: 2m
+  wait: true
+  # ファイルを外した PR で本番の Secret が消えないようにする
+  prune: false
+  suspend: true
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fishing-api-db-migrate
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: fishing-api-secrets
+  sourceRef:
+    kind: GitRepository
+    name: fishing-infra
+  path: ./apps/fishing-api/db-migrate
+  targetNamespace: fishing
+  serviceAccountName: fishing-api
+  interval: 30m
+  retryInterval: 2m
+  # Job の activeDeadlineSeconds（600）より長くする
+  timeout: 11m
+  wait: true
+  prune: true
+  suspend: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: fishing-api
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: fishing-api-db-migrate
+  sourceRef:
+    kind: GitRepository
+    name: fishing-infra
+  path: ./apps/fishing-api/app
+  targetNamespace: fishing
+  serviceAccountName: fishing-api
+  interval: 15m
+  retryInterval: 2m
+  # Deployment の progressDeadlineSeconds（240）より長くする
+  timeout: 5m
+  wait: true
+  # Role に Job 以外の delete は無い。定義から外すと PruneFailed になり、消し忘れに気づける。
+  # 削除はオーナーが Pi で行う。この Kustomization を削除したときの戻し方は README.md
+  prune: true
+  suspend: true

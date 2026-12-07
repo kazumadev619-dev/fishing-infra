@@ -6,7 +6,8 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 ## 所有の境界
 
 `manifests/`（共有の基盤、cloudflared、監視の収集）と、Flux の定義とアプリごとの権限（[`clusters/pi/`](clusters/pi/README.md)）は
-このリポジトリが所有する。アプリリポジトリは自分の
+このリポジトリが所有する。fishing-api の定義は [`apps/fishing-api/`](apps/fishing-api/README.md) にあり、Fishing-api はマニフェストを持たない。
+FishingConditionsApp は自分の
 Deployment / Service / Ingress / ConfigMap / Secret / Job のみを持つ。
 Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）。
 
@@ -27,7 +28,8 @@ Secret は `fishing-app-secret` だけで、いまの CI の Role では新規�
 | ワークロード | requests.memory | limits.memory | 所有リポジトリ |
 |-------------|-----------------|---------------|---------------|
 | fishing-app（Next.js） | 256Mi | 512Mi | FishingConditionsApp |
-| fishing-api（Go） | 128Mi | 256Mi | Fishing-api |
+| fishing-api（Go） | 128Mi | 256Mi | fishing-infra（[`apps/fishing-api/`](apps/fishing-api/README.md)） |
+| fishing-api-db-migrate（デプロイ中の Job） | 64Mi | 128Mi | fishing-infra |
 
 ローリング更新中は対象ワークロードの limits が一時的に 2 倍必要になる。
 
