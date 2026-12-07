@@ -12,16 +12,8 @@
 
 ## メモリ予算の方針
 
-アプリ Pod のメモリ limit は (総量 - Redis 128Mi - cloudflared 128Mi - k3s/Traefik の実測) の
+アプリ Pod のメモリ limit の合計は、(総量 − 共有の基盤と monitoring の limit − k3s/Traefik の実測) の
 半分以下に収める。ローリング更新中は limit × 2 を要求するため。
-
-- 総量: 約 7987Mi（7.8Gi）
-- k3s/Traefik/coredns/metrics-server/local-path-provisioner 実測: 約 1190Mi（アイドル時）
-- 差し引き: 7987 - 128(redis) - 128(cloudflared) - 1190(k3s系) ≒ 6541Mi
-- この半分 ≒ 3270Mi が rolling update 時の実質上限の目安
-
-→ 計画書 Task 7 の ResourceQuota 例（`requests.memory: 2Gi` / `limits.memory: 4Gi`、8GB モデル想定）は
-このPi（7.8Gi）にそのまま適用してよい水準。
 
 ## 補足
 

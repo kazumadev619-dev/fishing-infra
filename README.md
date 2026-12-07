@@ -1,24 +1,15 @@
 # fishing-infra
 
 Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）と
-`Fishing-api`（Go・段3 以降）が共有する基盤を管理するリポジトリ。
+`Fishing-api`（Go）が共有する基盤を管理するリポジトリ。何がどこにあるかは [docs/README.md](docs/README.md)。
 
-## このリポジトリが所有するもの
+## 所有の境界
 
-- namespace `fishing`（PodSecurity `restricted`）
-- cloudflared（Cloudflare Tunnel）
-- Redis（キャッシュ。emptyDir なので再起動で消える）
-- CI 用 ServiceAccount と RBAC
-- LimitRange / ResourceQuota / PriorityClass
-- 監視の収集基盤（namespace `monitoring`。Alloy / node-exporter / kube-state-metrics を Grafana Cloud へ）
-
-- fishing-api の定義（[`apps/fishing-api/`](apps/fishing-api/README.md)。Flux で適用する。準備中）
-
-## アプリリポジトリが所有してはいけないもの
-
-上記すべて。FishingConditionsApp は自分の Deployment / Service / Ingress /
-ConfigMap / Secret / Job のみを持つ。Fishing-api はマニフェストを持たず、CI はイメージの
-build、push、署名だけをする。
+`manifests/`（共有の基盤、cloudflared、監視の収集）と、Flux の定義とアプリごとの権限（[`clusters/pi/`](clusters/pi/README.md)）は
+このリポジトリが所有する。fishing-api の定義は [`apps/fishing-api/`](apps/fishing-api/README.md) にあり、Fishing-api はマニフェストを持たない。
+FishingConditionsApp は自分の
+Deployment / Service / Ingress / ConfigMap / Secret / Job のみを持つ。
+Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）。
 
 ## アプリリポジトリへの契約
 
@@ -27,33 +18,24 @@ build、push、署名だけをする。
 | 1 | namespace | `fishing` |
 | 2 | Redis | `redis.fishing.svc.cluster.local:6379`。**キー空間は論理 DB で分離する**（Next = DB 0、Go = DB 1）。アプリ内のキー接頭辞は各リポジトリの裁量 |
 | 3 | Ingress | `ingressClassName: traefik` |
-| 4 | DB スキーマ所有者 | **Go（Fishing-api の goose の migration）が唯一の DDL 所有者**。Next は Prisma の migration を止め、`prisma db pull` で追従する（[ADR 0007](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/adr/0007-schema-ownership-goose.md)）。切り替えが終わるまでは Prisma が DDL を流すので、両方から変更しない |
-| 5 | URL パス | Ingress は `/*` をすべて Next に向ける。ブラウザは Go を直接呼ばず、Next の Route Handler がクラスタ内の `http://fishing-api.fishing.svc.cluster.local` に中継する（[ADR 0006](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/adr/0006-incremental-migration-via-nextjs-bff.md)） |
-| 6 | リソース予算 | 下の配分表のとおり |
+| 4 | DB スキーマ所有者 | **Go（Fishing-api の goose の migration）**。切り替え（Phase 4）が終わるまでは Prisma が DDL を流すので、両方から変更しない（[ADR 0007](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/adr/0007-schema-ownership-goose.md)） |
+| 5 | 外からの経路 | Ingress は `/*` を Next に向ける。ブラウザは Go を直接呼ばず、Next が中継する（[ADR 0006](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/adr/0006-incremental-migration-via-nextjs-bff.md)） |
 
 ## リソース予算（namespace: fishing）
+
+アプリの分（このリポジトリの分はマニフェストの `resources`）:
 
 | ワークロード | requests.memory | limits.memory | 所有リポジトリ |
 |-------------|-----------------|---------------|---------------|
 | fishing-app（Next.js） | 256Mi | 512Mi | FishingConditionsApp |
-| fishing-api（Go・段3） | 128Mi | 256Mi | fishing-infra |
-| fishing-api-db-migrate（deploy 中の Job） | 64Mi | 128Mi | fishing-infra |
-| redis | 64Mi | 128Mi | fishing-infra |
-| redis-exporter（redis Pod のサイドカー） | 16Mi | 32Mi | fishing-infra |
-| cloudflared | 64Mi | 128Mi | fishing-infra |
+| fishing-api（Go） | 128Mi | 256Mi | fishing-infra（[`apps/fishing-api/`](apps/fishing-api/README.md)） |
+| fishing-api-db-migrate（デプロイ中の Job） | 64Mi | 128Mi | fishing-infra |
 
 ローリング更新中は対象ワークロードの limits が一時的に 2 倍必要になる。
 
 ## bootstrap
 
-初回、および cloudflared / Redis / RBAC を変更したときに Pi 上で実行する。
-
-```bash
-./bootstrap.sh
-```
-
-**CI からは実行しない。** cloudflared の設定を CI から壊すと、CI 自身がクラスタに
-到達できなくなり、Pi への SSH でしか復旧できなくなる。
+初回と、`manifests/`（`monitoring/` 以外）を変えたときに、Pi で `./bootstrap.sh` を実行する。
 
 ## 災害復旧
 
@@ -69,57 +51,23 @@ build、push、署名だけをする。
 
 ## 監視（Grafana Cloud）
 
-Pi 上の `monitoring` namespace に k8s-monitoring チャート（4.5.3）を入れ、Grafana Cloud
-（スタック `orangesushi3092`、prod-ap-northeast-0）へ送る。方針は FishingConditionsApp の
-ADR-005 と #282。
+ダッシュボードは [`manifests/monitoring/dashboards/`](manifests/monitoring/dashboards/README.md)、
+アラートは [`manifests/monitoring/alerts/`](manifests/monitoring/alerts/README.md)。
 
-| 送るもの | 送り先 |
-|---|---|
-| ノードと Pod のメトリクス、redis_exporter、アプリの OTLP メトリクス、span metrics（`traces_span_metrics_*`） | Prometheus |
-| namespace `fishing` の Pod のログ、k8s イベント | Loki |
-| アプリのトレース（Alloy の 4317 / 4318 で受ける） | OTLP gateway |
+初回の手順（設定を変えたときは 2 だけ）:
 
-`fishing` の ResourceQuota の外（`monitoring`）で動く。Alloy は requests 128Mi / limits 512Mi。
-5xx 割合のアラートのため、`manifests/monitoring/k8s-monitoring-values.yaml` で `applicationObservability.connectors.spanMetrics` を有効にし、`http.status_code` を次元に追加し、ヒストグラムのバケットは 4 つ（100ms・500ms・1s・5s）にしている。
-
-- ダッシュボード: [`manifests/monitoring/dashboards/`](manifests/monitoring/dashboards/README.md)（インフラ用 `fishing-trends-infra.json`、アプリ用 `fishing-app.json`）
-- アラート: [`manifests/monitoring/alerts/`](manifests/monitoring/alerts/README.md)（11 ルール、通知テンプレート、通知の振り分けと取り込み方）
-
-### 初回の手順
-
-1. トークンの Secret を作る。**Claude Code の `!` からは実行しない**（エディタが開けず、平文が会話ログに出る）。
-   自分のターミナルで:
-
-   ```bash
-   sops edit manifests/monitoring/secret.enc.yaml
-   ```
-
-   開いたエディタに次を書いて保存する（`<token>` は Grafana Cloud の access policy
-   `fishing-alloy` のトークン。scope は metrics:write / logs:write / traces:write）。
-
-   ```yaml
-   apiVersion: v1
-   kind: Secret
-   metadata:
-     name: grafana-cloud
-     namespace: monitoring
-   type: Opaque
-   stringData:
-     prometheus-username: "3683143"
-     loki-username: "1837236"
-     otlp-username: "1879460"
-     token: "<token>"
-   ```
-
+1. トークンの Secret を `sops edit manifests/monitoring/secret.enc.yaml` で入れる。
+   **Claude Code の `!` からは実行しない**（エディタが開けず、平文が会話ログに出る）。
+   トークンは Grafana Cloud の access policy `fishing-alloy` のもの。scope は
+   metrics:write / logs:write / traces:write。
 2. Pi で `./scripts/install-monitoring.sh` を実行する（helm が要る）。
-3. redis_exporter のサイドカーを入れるため、`./bootstrap.sh` も流す（redis Deployment の更新）。
-
-設定を変えたときも 2 を流せばよい（`helm upgrade --install`）。
 
 ## シークレット運用
 
-- SOPS/age。recipients は 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つ。
-- 編集は `sops manifests/cloudflared/secret.enc.yaml` の in-place で行い、平文ファイルを作らない。
+- recipients は 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つ。`apps/` の Secret だけは 開発者鍵 / recovery 鍵 / クラスタ鍵 にする（CI 鍵は入れない）。
+  `.sops.yaml` のルールはクラスタ鍵を作ったあとに足す（[`clusters/pi/`](clusters/pi/README.md) の手順 5）。
+- クラスタの Secret とクラスタ鍵は、Flux、k3s の部品、監視の基盤を信頼する前提で置く（理由と代替案は同じ手順 5）。
+- 編集は `sops edit <file>` の in-place で行い、平文ファイルを作らない。
 - recipient を増減したら `sops updatekeys <file>` で既存暗号文を更新する。
 - 鍵が漏洩したら、現在値だけでなく **git 履歴上の全バージョンの値**をローテーションする。
 
@@ -130,4 +78,4 @@ ADR-005 と #282。
 - service token は環境変数 `TUNNEL_SERVICE_TOKEN_ID` / `TUNNEL_SERVICE_TOKEN_SECRET` で渡す
   （`CF_ACCESS_*` という名前の環境変数は cloudflared が読まない）。
 - `/api/*` の Cloudflare キャッシュ無効化ルール（`bypass-cache-api`）を作成済み。
-  動作確認（`cf-cache-status` ヘッダ）はアプリデプロイ後（Task 23）に行う。
+  動作確認（`cf-cache-status` ヘッダ）の記録は無い。

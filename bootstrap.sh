@@ -3,6 +3,7 @@
 # Pi 上で実行する。冪等。CI からは実行しない（cloudflared を壊すと
 # クラスタへの到達性そのものを失うため、常に手元から適用する）。
 set -euo pipefail
+[ -z "${CI:-}" ] || { echo "CI からは実行しない" >&2; exit 1; }
 
 cd "$(dirname "$0")"
 
@@ -18,6 +19,10 @@ kubectl apply -f manifests/namespace.yaml
 echo "==> ポリシー（PriorityClass / LimitRange / ResourceQuota）"
 kubectl apply -f manifests/policy/
 
+echo "==> cloudflared の namespace と上限"
+kubectl apply -f manifests/cloudflared/namespace.yaml
+kubectl apply -f manifests/cloudflared/limitrange.yaml -f manifests/cloudflared/resourcequota.yaml
+
 echo "==> シークレット（復号して直接 apply。平文はディスクに書かない）"
 sops -d manifests/cloudflared/secret.enc.yaml | kubectl apply -f -
 
@@ -32,7 +37,7 @@ echo "==> RBAC"
 kubectl apply -f manifests/rbac/
 
 echo "==> ロールアウト待ち"
-kubectl -n fishing rollout status deploy/cloudflared --timeout=180s
+kubectl -n cloudflared rollout status deploy/cloudflared --timeout=180s
 kubectl -n fishing rollout status deploy/redis --timeout=180s
 
 echo "==> CI 用 ServiceAccount の実効権限"
