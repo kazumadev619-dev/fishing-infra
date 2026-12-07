@@ -59,22 +59,38 @@
 
 ## 手順
 
-fishing-infra の clone のルートで、まず `bash` を起動する（以下は bash で実行する）。
+fishing-infra の clone のルートに `cd` してから、`bash --norc` を起動する。手順 0 から D の最後の `exit` まで、**同じ bash** で行う。
+次の1行だけを先に実行する（後ろのコマンドとまとめて貼らない）。
+
+```sh
+bash --norc
+```
+
 値は平文のファイル、コマンドの引数、シェルの履歴、画面に出ない。bash のメモリとパイプだけを通る。
 子プロセスの環境変数にも出ないが、それは手順 0 が値の変数を export 済みでない状態にした場合に限る。親シェルで定義済みの変数があると（export 済みなら）、同じ名前の値が子プロセスの環境に出うる。
 `sops edit` は使わない（編集の間、平文の一時ファイルができる）。
 
 ### 0. 関数を読み込む
 
-次のブロックをそのまま貼る。定義するだけで、何も実行されない。ブロックにコメントを付けず、`!` も使わないのは、zsh の対話シェルがコメントや `!` の履歴展開で構文エラーを起こし、途中から貼り付けが崩れるのを避けるため。
+下の長いブロックは**貼らない**（macOS の bash 3.2 では、貼ると崩れて構文エラーになる）。
+起動した bash で次を実行し、ブロックをファイルに取り出して読み込む。定義するだけで、何も実行されない。
+
+```sh
+ruby -e 'b = File.read("docs/fishing-api-secrets.md").split(/^### 0\./)[1].split("```bash\n")[1].split("```")[0]; File.write("/tmp/fishing-step0.sh", b)'
+bash -n /tmp/fishing-step0.sh && source /tmp/fishing-step0.sh
+declare -F | wc -l
+rm /tmp/fishing-step0.sh
+```
+
+`declare -F | wc -l` が `10`（定義された関数の数）なら成功。
 
 ブロックの先頭は、値の変数（`DATABASE_URL` など）が親シェルで定義済みなら、名前だけ出して解除する（値は出さない）。
-解除できないとき（readonly）は `NG` を出し、**関数を 1 つも定義しない**。ブロック全体が 1 つの `if` なので、貼り付けの途中でも後ろは走らない。
+解除できないとき（readonly）は `NG` を出し、**関数を 1 つも定義しない**。ブロック全体が 1 つの `if` になっている。
 bash でないときも同じく何も定義しない。`NG` が出たら、手順 A 以降には進まず、新しい `bash --norc` を起動して手順 0 からやり直す。
 
 ```bash
 if [ -z "${BASH_VERSION:-}" ]; then
-  echo 'NG: bash でない。bash を起動して、このブロックを貼り直す。何も定義していない' >&2
+  echo 'NG: bash でない。bash を起動して、手順 0 を読み込み直す。何も定義していない' >&2
 else
   set +x +H
   set +o history
@@ -265,6 +281,14 @@ make_api_secrets
 ```
 
 2回聞かれる（`DATABASE_URL`、`DATABASE_URL_DIRECT`）。Neon からコピーして貼り、Enter を押す。
+Neon の画面で **Connect** を押し、Database は `neondb` にして、次のとおりに選ぶ。
+
+| 聞かれる順 | Role | Connection pooling | ホスト名 |
+|---|---|---|---|
+| 1本目 `DATABASE_URL` | `fishing_app_rw` | オン | `-pooler` が付く |
+| 2本目 `DATABASE_URL_DIRECT` | `neondb_owner` | オフ | `-pooler` が付かない |
+
+**Show password は押さない。** コピーのボタンでコピーする。
 入力は表示されない。`make_api_secrets` は `OK` でも `NG` でも、終わるときにクリップボードを消す。
 クリップボードの履歴を残すアプリを使っていれば、そちらも消す。`OK:` が出たら、ファイルをつなぐ。
 
@@ -277,7 +301,8 @@ wire_api_secrets
 ### C. 確認（キー名と OK / NG だけが出る）
 
 ```bash
-check_enc "$API" "$MIG"
+check_enc "$API"
+check_enc "$MIG"
 check_same_token
 kustomize build apps/fishing-api/secrets | grep -E '^  name:'
 grep -n 'secret-lastmodified:' apps/fishing-api/app/deployment.yaml apps/fishing-api/db-migrate/job.yaml
@@ -293,8 +318,7 @@ git status --short
 ### D. コミットと PR
 
 ```bash
-git add apps/fishing-api/secrets/secret.enc.yaml apps/fishing-api/secrets/migrate-secret.enc.yaml \
-  apps/fishing-api/secrets/kustomization.yaml apps/fishing-api/app/deployment.yaml apps/fishing-api/db-migrate/job.yaml
+git add apps/fishing-api
 git commit -m '🔒️ feat: fishing-api の Secret を足す #17'
 git push -u origin 'feat/#17_fishing-api-secrets'
 gh pr create --draft --fill
