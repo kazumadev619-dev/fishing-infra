@@ -325,7 +325,7 @@ groups:
                 conditions:
                     - evaluator:
                         params:
-                            - 0.85
+                            - 0.80
                         type: gt
                       operator:
                         type: and
