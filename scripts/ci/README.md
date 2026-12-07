@@ -27,6 +27,9 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 - 出力のすべてのイメージが、digest 固定で、`verify_apps.py` の `APPS` の名前と署名者の組に合い、`cosign verify` が通る
 - 段の間で digest がそろっている
 - Pod テンプレートの注釈 `fishing-infra/secret-lastmodified` が、読む Secret の `sops.lastmodified` と同じ
+- fishing-app は、Pod テンプレートの注釈 `fishing-infra/app-files-sha256` が `apps/fishing-app/app/` のファイル全体の今の sha256
+  と同じ（`(cd apps/fishing-app/app && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-64)` と同じ値）。
+  注釈を持つ Pod テンプレートが無くても落とす。`apps/fishing-app/app/` が無いうちは確かめない
 - probe は fishing-app が `/healthz`、fishing-api が `/health` だけ。ConfigMap はハッシュ付きの名前で、必要なキーがある
 
 ## タグを上げる PR
