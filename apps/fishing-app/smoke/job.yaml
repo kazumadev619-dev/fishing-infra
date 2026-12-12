@@ -1,0 +1,86 @@
+# rollout のあとに、公開 URL を外から回って確かめる（読むだけ。副作用は無い）。
+# Pod テンプレートが変わると Flux が Job を作り直す（force: enabled）。タグを上げたとき、
+# Secret を変えたとき、app/ のファイルを変えたときに流れ直す（../README.md）。
+# ttlSecondsAfterFinished は付けない（消えた Job を Flux が作り直し、流れ直すため）。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fishing-app-smoke
+  labels:
+    app.kubernetes.io/name: fishing-app-smoke
+    app.kubernetes.io/component: smoke
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  # 一時的なネットワークの揺れや rollout の直後のずれで落ちうるので、再試行を許す
+  backoffLimit: 2
+  # Flux の段の timeout（6 分）より短くする
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fishing-app-smoke
+      annotations:
+        # secrets/secret.enc.yaml の sops.lastmodified にそろえる（../README.md）。この Job は Secret を読まない
+        fishing-infra/secret-lastmodified: "2026-12-07T13:36:29Z"
+        # ../app/ のファイル全体の sha256。app/ を変えたら書き換える（../README.md）
+        fishing-infra/app-files-sha256: "3fe7bf610a6abd119f792e581e3802161ba8c1854a6acb0dbf3b72397b791638"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: smoke
+          image: ghcr.io/kazumadev619-dev/fishing-app
+          # イメージに curl は無いので Node の fetch で確かめる。項目は、移行の前の deploy.yml の
+          # ブロッキングなスモークと同じ（/healthz、/login、/readyz の DB、未認証の保護 API、Google のコールバック URL）。
+          # 値は出さず、項目名と結果だけを出す
+          command:
+            - node
+            - -e
+            - |
+              const base = 'https://fishing.kazuma-lab.com';
+              const get = (p) => fetch(base + p, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+              const checks = {
+                healthz: async () => {
+                  const r = await get('/healthz');
+                  return r.ok && (await r.json()).status === 'ok';
+                },
+                login: async () => (await get('/login')).status < 400,
+                readyz: async () => {
+                  const r = await get('/readyz');
+                  return r.ok && (await r.json()).checks?.database === 'ok';
+                },
+                'unauthenticated /api/ports is 401': async () => (await get('/api/ports')).status === 401,
+                'google callbackUrl': async () => {
+                  const r = await get('/api/auth/providers');
+                  return r.ok && (await r.json()).google?.callbackUrl === base + '/api/auth/callback/google';
+                },
+              };
+              (async () => {
+                let failed = 0;
+                for (const [name, check] of Object.entries(checks)) {
+                  let ok = false;
+                  let why = '';
+                  try { ok = await check(); } catch (e) { why = ` (${e.cause?.code ?? e.code ?? e.name})`; }
+                  console.log(`${ok ? 'OK' : 'NG'}: ${name}${why}`);
+                  if (!ok) failed++;
+                }
+                process.exit(failed ? 1 : 0);
+              })();
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "128Mi"

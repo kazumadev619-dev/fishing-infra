@@ -1,0 +1,24 @@
+# 段2: 本体（Flux の Kustomization fishing-app）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fishing
+resources:
+- deployment.yaml
+- service.yaml
+- ingress.yaml
+configMapGenerator:
+- envs:
+  - config.env
+  name: fishing-app-config
+# prune を無効にするのは、新しい Pod が起動する前に旧い ConfigMap が消えないようにするため（../README.md）
+generatorOptions:
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    app.kubernetes.io/name: fishing-app
+# PLACEHOLDER: FishingConditionsApp#555 の署名付きのタグと digest に差し替える（../README.md）。
+# pre-rollout/ と smoke/ の images と同じ値にする。
+images:
+- digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  name: ghcr.io/kazumadev619-dev/fishing-app
+  newTag: sha-0000000-0-0
