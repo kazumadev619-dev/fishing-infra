@@ -82,7 +82,7 @@ CLI の場合は 1 つずつ `gh secret delete <名前> --env production -R kazu
 - 上の `gh secret list --env production ...` を再度流して、4 つの名前が出ない。
 - `gh api repos/kazumadev619-dev/FishingConditionsApp/environments/production -q '.protection_rules | length'` が、消す前と同じ数（環境の設定が残っている）。
 - FishingConditionsApp の main に、4 つの名前を参照する workflow が残っていない（clone で `git grep -n -E 'KUBECONFIG_B64|SOPS_AGE_KEY|CF_ACCESS_CLIENT'` が 0 件）。
-- 次に fishing-infra のタグを上げる PR（または Actions の `workflow_dispatch`）が通る。通れば Flux 側は GitHub の secret に頼っていない。
+- 次に fishing-infra のタグを上げる PR（または Actions の `workflow_dispatch`）が通る。わかるのは、build と署名と更新の PR が、消した secret なしで回ること。
 
 戻し方: 秘密鍵の控えがあれば、同じ値を入れ直す。控えが無い値は戻せない。
 `KUBECONFIG_B64` は 2 の前なら `scripts/make-kubeconfig.sh` で作り直せる。CI 鍵は、新しい鍵を作って recipients に入れる必要がある（実質は移行のやり直し）。
@@ -96,11 +96,17 @@ CLI の場合は 1 つずつ `gh secret delete <名前> --env production -R kazu
 
 `kubectl delete -f manifests/rbac/` は使わない。名前を指定する。Flux は `ci-deployer` を管理していない（`flux-system` の ServiceAccount とは別）。
 
-```bash
-# Pi。消す前に、ci-deployer を使っている Pod が無いことを確かめる
-kubectl -n fishing get pods,jobs -o custom-columns=KIND:.kind,NAME:.metadata.name,SA:.spec.serviceAccountName | grep -c ci-deployer   # 0
-kubectl -n fishing get sa,role,rolebinding,secret | grep -E 'ci-deployer'                                                    # 4 つ出る
+確認（Pi。消す前。Pod と Job は ServiceAccount の場所が違うので別々に見る）:
 
+```bash
+kubectl -n fishing get pods -o custom-columns=NAME:.metadata.name,SA:.spec.serviceAccountName | grep -c ci-deployer                       # 0
+kubectl -n fishing get jobs -o custom-columns=NAME:.metadata.name,SA:.spec.template.spec.serviceAccountName | grep -c ci-deployer        # 0
+kubectl -n fishing get sa,role,rolebinding,secret | grep -E 'ci-deployer'                                                                # 4 つ出る
+```
+
+削除（Pi。上の確認が期待どおりのときだけ）:
+
+```bash
 kubectl -n fishing delete rolebinding/ci-deployer secret/ci-deployer-token serviceaccount/ci-deployer role/ci-deployer
 ```
 
@@ -109,7 +115,7 @@ kubectl -n fishing delete rolebinding/ci-deployer secret/ci-deployer-token servi
 ```bash
 kubectl -n fishing get sa,role,rolebinding,secret | grep -c ci-deployer     # 0
 kubectl auth can-i get pods -n fishing --as=system:serviceaccount:fishing:ci-deployer   # no
-kubectl -n fishing get secret fishing-app-secret fishing-api-secret fishing-api-migrate-secret   # 3 つとも残っている
+kubectl -n fishing get secret fishing-app-secret                                  # 残っている。fishing-api-secret と fishing-api-migrate-secret は、作ってあれば残っている
 flux get kustomizations                                                      # 変わらず Ready
 ```
 
@@ -121,6 +127,8 @@ flux get kustomizations                                                      # �
 
 対象: CI が k8s API のトンネルに入るために使っていた service token（GitHub の `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` の元）。
 
+**メニュー名は実画面で未確認**（Cloudflare の画面は変わる。見つからなければ検索かドキュメントで探す）。
+
 操作: Cloudflare の Zero Trust ダッシュボード → Access → Service Auth（または Access controls → Service credentials）→ Service Tokens で、CI 用の token を選んで削除（Revoke）する。
 
 消す前に確かめること:
@@ -131,7 +139,7 @@ flux get kustomizations                                                      # �
 成功の見分け方:
 
 - Service Tokens の一覧から、その token が消えている。
-- Access のログ（Zero Trust → Logs → Access）に、失効後にその token での新しい認証の成功が出ない（失効の 1 日後に見る）。
+- Access のログ（Zero Trust → Logs → Access。**メニュー名は未確認**）に、失効後にその token での新しい認証の成功が出ない（失効の 1 日後に見る）。
 - GitHub の secret はすでに 1 で消してあるので、CI からの通信は元から無い。
 
 戻し方: 戻せない。新しい token を作り、Access のポリシーに入れ直す（プッシュ型に戻す場合だけ）。
@@ -188,21 +196,28 @@ CI 鍵の秘密鍵が漏れた可能性が少しでもあるなら、cloudflared
 PR で [`manifests/cloudflared/configmap.yaml`](../manifests/cloudflared/configmap.yaml) の `ingress` から、`tcp://kubernetes.default.svc:443` を向く行（とそのコメント）を消す。公開サイトの行は残す。
 cloudflared は手で適用する（CI は適用しない）。**LAN の SSH を開いたまま**行う。
 
+変更（Pi。PR をマージして、リポジトリを更新したあと）:
+
 ```bash
-# Pi。PR をマージして、リポジトリを更新したあと
 kubectl apply -f manifests/cloudflared/configmap.yaml
 kubectl -n cloudflared rollout restart deploy/cloudflared
+```
+
+確認（Pi。変更とは別に貼る）:
+
+```bash
 kubectl -n cloudflared rollout status deploy/cloudflared --timeout=180s
+kubectl -n cloudflared get configmap cloudflared-config -o yaml | grep -c 'kubernetes.default'   # 0
 ```
 
 成功の見分け方:
 
 - `rollout status` が成功する。
 - 公開サイトが届く: `curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz` が `200`。
-- k8s API のホスト名に届かない: `curl -s -o /dev/null -w '%{http_code}\n' https://<k8s API 用のホスト名>/` が `200` 以外（Access のログイン画面への転送、`404`、`403` のどれか）。k8s API の応答（`401` の JSON など）が返らない。
+- 設定に経路が残っていない: 上の `grep -c` が `0`。**この時点では curl で経路の有無は確かめられない**（Access のアプリが残っているので、経路の有無にかかわらずログイン画面への転送になる）。curl は 5-2 のあとで確かめる。
 - Grafana の `fishing-tunnel-down` が Normal のまま（再起動の間だけ一時的に揺れる）。
 
-戻し方: PR の revert、`kubectl apply`、`rollout restart`。公開サイトが落ちたときは、Pi で `kubectl -n cloudflared rollout undo deploy/cloudflared` の前に、ConfigMap を元に戻して再起動する。
+戻し方: PR の revert、`kubectl apply`、`rollout restart`。ConfigMap を revert して `kubectl apply` し、`rollout restart` する（`rollout undo` は ConfigMap を戻さない）。LAN の SSH は開いたままにしておく。
 
 ### 5-2. Access のアプリを消す
 
@@ -210,15 +225,18 @@ kubectl -n cloudflared rollout status deploy/cloudflared --timeout=180s
 
 消す前に、アプリの設定（ドメイン、ポリシーの名前、セッションの長さ）を控える。値は控えない。
 
-操作: Zero Trust → Access → Applications で、k8s API 用のアプリを選んで削除。
+操作: Zero Trust → Access → Applications（**メニュー名は未確認**）で、k8s API 用のアプリを選んで削除。
 
-成功の見分け方: Applications の一覧から消えている。公開サイト用のアプリが別にあれば、それが残っている。
+成功の見分け方:
+
+- Applications の一覧から消えている。公開サイト用のアプリが別にあれば、それが残っている。
+- Mac で `curl -s -o /dev/null -w '%{http_code}\n' https://<k8s API 用のホスト名>/` が catch-all の `404`（DNS を消す前に確かめる）。**k8s API の応答（`401` の JSON など）が返ったら、経路が残っている。すぐ 5-1 に戻る。**
 
 戻し方: 控えた設定でアプリを作り直す。
 
 ### 5-3. DNS のレコードを消す
 
-操作: Cloudflare の DNS で、k8s API 用のホスト名のレコード（トンネルを向く CNAME）を消す。
+操作: Cloudflare の DNS（**画面は未確認**）で、k8s API 用のホスト名のレコード（トンネルを向く CNAME）を消す。
 
 成功の見分け方: `dig +short <k8s API 用のホスト名>` が空になる（キャッシュの時間がたつまで残ることがある）。公開サイトの名前は引ける。
 
@@ -242,10 +260,11 @@ for r in FishingConditionsApp Fishing-api fishing-infra; do
   done
 done
 gh secret list --org kazumadev619-dev 2>&1 | head   # org がある場合だけ
+gh secret list --user                                 # ユーザーの Codespaces の secret
 ```
 
 成功の見分け方: 4 つの名前がどこにも出ない。別の名前で入っているもの（`DEPLOY_KUBECONFIG` など）が出たら、中身をオーナーに確かめて消す。
-Fishing-api に#69 で deploy 用の環境を作った場合も、ここで見える。
+Fishing-api に #69 で deploy 用の環境を作った場合も、ここで見える。
 
 ### オーナーの手元
 
@@ -253,7 +272,7 @@ Fishing-api に#69 で deploy 用の環境を作った場合も、ここで見�
 - Mac の `~/.kube/config` に、CI 用のコンテキストや `ci-deployer` のユーザーが入っていないか: `kubectl config get-contexts -o name`、`kubectl config get-users`（名前だけが出る）。
 - `make-kubeconfig.sh` の出力を保存したファイルが無いか: `ls -la ~/*kubeconfig* ~/Downloads/*kubeconfig* 2>/dev/null`。
 - 開発者の age 鍵のファイルに、CI 鍵が混ざっていないか: `grep -c '^AGE-SECRET-KEY-' "${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"`（件数だけ。鍵の数がオーナーが持つはずの数と同じ）。
-- シェルの履歴: `grep -c -E 'KUBECONFIG_B64|SOPS_AGE_KEY=|TUNNEL_SERVICE_TOKEN' ~/.zsh_history ~/.bash_history 2>/dev/null`（件数だけ。1 件以上なら該当行を行番号で確かめて、履歴から消す。行の中身を画面に出さない）。
+- シェルの履歴: `grep -c -E 'KUBECONFIG_B64|SOPS_AGE_KEY=|TUNNEL_SERVICE_TOKEN' ~/.zsh_history ~/.bash_history 2>/dev/null`（件数だけ。1 件以上なら、行番号だけを出して確かめる: `grep -n -E '…' ~/.zsh_history | cut -d: -f1`。行の中身を画面に出さない。確かめたら履歴から消す）。
 
 ### Pi
 
@@ -280,9 +299,10 @@ PR で直す（4 と同じ PR にまとめてよい）。この PR で消すフ�
 | `README.md` の「災害復旧」 4 | 「CI トークンを失効させる場合」を消す |
 | `README.md` の「シークレット運用」 | recipients を「開発者鍵 / recovery 鍵」（`manifests/` のルール）に直す。`apps/` のルールの説明も合わせる |
 | `README.md` の「疎通確認済みの経路」 | 5 を実行した場合、節ごと消す（経路が無くなる） |
+| `docs/README.md` の地図 | 「共有基盤の manifest」の行から `rbac/` を外す（`test_map_links_exist` はリンク先しか見ないので、テストでは気づけない） |
 | `.sops.yaml` | 4 のとおり |
 | `manifests/cloudflared/configmap.yaml` | 5-1 のとおり（5 を実行した場合のみ） |
-| `docs/README.md` | この文書の行は、後片付けが終わったら「実施済み」と書き足す |
+| `docs/README.md`（この文書の行） | 後片付けが終わったら「実施済み」と書き足す |
 
 `clusters/pi/README.md` の「トンネル経由の k8s API も確かめる」（#14 のときの確認）は、5 のあとは使わない。履歴として残してよいが、「#18 で経路を消したので不要」と一言足す。
 
