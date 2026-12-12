@@ -236,8 +236,9 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
 - 4件とも一度も外していなければ、`kubectl delete -f clusters/pi/fishing-app-flux.yaml` で適用の前に戻る。
 - **段0を外したあとは、`fishing-app-secret` が既に書き換わっている。** 段0は `prune: false` なので、suspend や revert では元に戻らない
   （旧い値は、FishingConditionsApp の `k8s/secret.enc.yaml` と、Secret を直した PR の revert で書き戻す）。
-- 段2を外して rollout が起きたあとは、Deployment を前の ReplicaSet に戻す。`kubectl -n fishing rollout undo deploy/fishing-app`
-  （戻り先の ConfigMap を消していないことを、「古い ConfigMap を消す」の条件で守っている）。そのあとで、後ろの段から suspend する。
+- 段2を外して rollout が起きたあとは、**先に**後ろの段から suspend する（Flux の reconcile が undo を打ち消すため）。そのあとで、
+  Deployment を前の ReplicaSet に戻す。`kubectl -n fishing rollout undo deploy/fishing-app`
+  （戻り先の ConfigMap を消していないことを、「古い ConfigMap を消す」の条件で守っている）。
 - 段2の Kustomization を誤って削除すると、Role に delete が無いので削除が終わらない（Deployment などは動いたまま）。
   finalizer を外して、定義を適用し直す。4件とも `suspend: true` に戻るので、段0から外し直す。
 
