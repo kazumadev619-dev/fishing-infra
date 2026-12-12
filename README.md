@@ -6,7 +6,8 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 ## 所有の境界
 
 `manifests/`（共有の基盤、cloudflared、監視の収集）と、Flux の定義とアプリごとの権限（[`clusters/pi/`](clusters/pi/README.md)）は
-このリポジトリが所有する。アプリリポジトリは自分の
+このリポジトリが所有する。fishing-api の定義は [`apps/fishing-api/`](apps/fishing-api/README.md) にあり、Fishing-api はマニフェストを持たない。
+FishingConditionsApp は自分の
 Deployment / Service / Ingress / ConfigMap / Secret / Job のみを持つ。
 Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）。
 
@@ -27,7 +28,8 @@ Secret は `fishing-app-secret` だけで、いまの CI の Role では新規�
 | ワークロード | requests.memory | limits.memory | 所有リポジトリ |
 |-------------|-----------------|---------------|---------------|
 | fishing-app（Next.js） | 256Mi | 512Mi | FishingConditionsApp |
-| fishing-api（Go） | 128Mi | 256Mi | Fishing-api |
+| fishing-api（Go） | 128Mi | 256Mi | fishing-infra（[`apps/fishing-api/`](apps/fishing-api/README.md)） |
+| fishing-api-db-migrate（デプロイ中の Job） | 64Mi | 128Mi | fishing-infra |
 
 ローリング更新中は対象ワークロードの limits が一時的に 2 倍必要になる。
 
@@ -63,9 +65,9 @@ Secret は `fishing-app-secret` だけで、いまの CI の Role では新規�
 ## シークレット運用
 
 - recipients は 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つ。`apps/` の Secret だけは 開発者鍵 / recovery 鍵 / クラスタ鍵 にする（CI 鍵は入れない）。
-  `.sops.yaml` のルールはクラスタ鍵を作ったあとに足す（[`clusters/pi/`](clusters/pi/README.md) の手順 5）。
+  `.sops.yaml` の先頭に `apps/` 用のルールを足した（[`clusters/pi/`](clusters/pi/README.md) の手順 5）。
 - クラスタの Secret とクラスタ鍵は、Flux、k3s の部品、監視の基盤を信頼する前提で置く（理由と代替案は同じ手順 5）。
-- 編集は `sops edit <file>` の in-place で行い、平文ファイルを作らない。
+- 編集は `sops edit <file>` の in-place で行い、平文ファイルを作らない。ただし `apps/` の Secret は `sops edit` を使わず、[docs/fishing-api-secrets.md](docs/fishing-api-secrets.md) の手順（bash の関数で暗号化）で作る。
 - recipient を増減したら `sops updatekeys <file>` で既存暗号文を更新する。
 - 鍵が漏洩したら、現在値だけでなく **git 履歴上の全バージョンの値**をローテーションする。
 

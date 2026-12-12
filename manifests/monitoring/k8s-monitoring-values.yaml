@@ -43,9 +43,18 @@ destinations:
     logs: {enabled: false}
     traces: {enabled: true}
 
+# operator の権限を monitoring namespace の Role に絞る（#27）。operator は ClusterRole を作れなくなるので、
+# Alloy 本体の権限は operator に作らせず（collectors.alloy.rbac.create: false）、下の extraObjects で置く。
+alloy-operator:
+  ownNamespaceOnly: true
+  rbac:
+    createClusterRoles: false
+
 # Pi 1台なので、Alloy は1つにまとめる（DaemonSet = ノード1台で1 Pod）。
 collectors:
   alloy:
+    rbac:
+      create: false
     # small は requests 128Mi / limits 512Mi（fishing の ResourceQuota の外、namespace monitoring）
     presets: [daemonset, clustered, small, filesystem-log-reader]
 
@@ -108,3 +117,68 @@ telemetryServices:
     collectorsExclude: [secrets]
   node-exporter:
     deploy: true
+
+# Alloy 本体の権限（SA は operator が作る k8s-monitoring-alloy）。Alloy の chart の既定から、
+# クラスタ全体の secrets と configmaps の読み取りを外した。monitoring namespace の Role だけで読む
+# （grafana-cloud のトークンを remote.kubernetes で読むため）。
+# 名前を -scoped にしたのは、更新前に operator が作った k8s-monitoring-alloy と衝突させないため（手順書で消す）。
+extraObjects:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: k8s-monitoring-alloy-scoped
+    rules:
+      - apiGroups: ["", "discovery.k8s.io", "networking.k8s.io"]
+        resources: ["endpoints", "endpointslices", "ingresses", "pods", "services"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: [""]
+        resources: ["pods", "pods/log", "namespaces", "events"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["monitoring.grafana.com"]
+        resources: ["podlogs"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["monitoring.coreos.com"]
+        resources: ["prometheusrules", "alertmanagerconfigs", "podmonitors", "servicemonitors", "probes", "scrapeconfigs"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["apps", "extensions"]
+        resources: ["replicasets"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: [""]
+        resources: ["nodes", "nodes/pods", "nodes/metrics"]
+        verbs: ["get", "list", "watch"]
+      - nonResourceURLs: ["/metrics"]
+        verbs: ["get"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: k8s-monitoring-alloy-scoped
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: k8s-monitoring-alloy-scoped
+    subjects:
+      - kind: ServiceAccount
+        name: k8s-monitoring-alloy
+        namespace: monitoring
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: k8s-monitoring-alloy-secrets
+      namespace: monitoring
+    rules:
+      - apiGroups: [""]
+        resources: ["secrets", "configmaps"]
+        verbs: ["get", "list", "watch"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: k8s-monitoring-alloy-secrets
+      namespace: monitoring
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: k8s-monitoring-alloy-secrets
+    subjects:
+      - kind: ServiceAccount
+        name: k8s-monitoring-alloy
+        namespace: monitoring

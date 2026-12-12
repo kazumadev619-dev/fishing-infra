@@ -9,7 +9,9 @@
 
 `verify` は main の `scripts/ci`（道具の版を含む）を使う。`scripts/ci` の変更は、マージした次の PR から効く。
 `APPS` にあるのは `fishing-app` と `fishing-api`。`apps/<名前>/` がまだ無いアプリは、検証もタグの更新も飛ばす。
-アプリを足すときは、`APPS` に追記する PR を先にマージし、`apps/` を足す PR をそのあとに出す。
+新しいアプリを足すときは、`APPS` に追記する PR を先にマージし、`apps/` を足す PR をそのあとに出す
+（`verify` は main の `APPS` を使うので、`APPS` に無いアプリのイメージは「許されていないイメージ」で落ちる）。
+`fishing-app` と `fishing-api` は追記済みなので、この手順は要らない。
 workflow ファイル自体は PR 側の内容で動くので、`.github/` の変更はオーナーのレビューで確かめる。
 
 定期実行は、リポジトリに60日間動きが無いと GitHub が止める。Actions の画面で有効に戻す。
@@ -27,6 +29,9 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 - 出力のすべてのイメージが、digest 固定で、`verify_apps.py` の `APPS` の名前と署名者の組に合い、`cosign verify` が通る
 - 段の間で digest がそろっている
 - Pod テンプレートの注釈 `fishing-infra/secret-lastmodified` が、読む Secret の `sops.lastmodified` と同じ
+- fishing-app は、Pod テンプレートの注釈 `fishing-infra/app-files-sha256` が `apps/fishing-app/app/` のファイル全体の今の sha256
+  と同じ（`(cd apps/fishing-app/app && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-64)` と同じ値）。
+  注釈を持つ Pod テンプレートが無くても落とす。`apps/fishing-app/app/` が無いうちは確かめない
 - probe は fishing-app が `/healthz`、fishing-api が `/health` だけ。ConfigMap はハッシュ付きの名前で、必要なキーがある
 
 ## タグを上げる PR
@@ -82,6 +87,8 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
    （このルールセットは管理者に適用されず、バイパスの操作も要らない）。`exempt` はこのルールセットの中だけに効き、
    5 の (a) と (b) は外れない。管理者以外（手順1の App を含む）は main を更新できない。
    どのルールセットの Bypass list にも App を足さない。
+   例外は Renovate アプリだけで、(b) と `main-update-admin-only` に「For pull requests only」で足す
+   （`renovate.json` の自動マージに要る。(a) には足さない）。足したあとは、下の表の `bypass_actors` に1件ずつ増える。
 7. Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」は
    無効のままにする。
 
