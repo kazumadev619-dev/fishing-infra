@@ -6,6 +6,6 @@ resources:
 - job.yaml
 # タグを上げる workflow がタグと digest を書き換える。app/ の images と同じ値にする。
 images:
-- digest: sha256:44b850c20774815c5a75bc201ff0bf04ec5eb6e9bf5f3837373439d24396a046
+- digest: sha256:ef1eec489d7e24caf6186cbc510da6a7007efd9a6824aeda2a97ff7de4e7d3fb
   name: ghcr.io/kazumadev619-dev/fishing-api
-  newTag: sha-2cd8812-1-1
+  newTag: sha-20c8a3d-17-1
