@@ -22,9 +22,9 @@ spec:
         app.kubernetes.io/name: fishing-app-smoke
       annotations:
         # secrets/secret.enc.yaml の sops.lastmodified にそろえる（../README.md）。この Job は Secret を読まない
-        fishing-infra/secret-lastmodified: unset
+        fishing-infra/secret-lastmodified: "2026-12-07T13:36:29Z"
         # ../app/ のファイル全体の sha256。app/ を変えたら書き換える（../README.md）
-        fishing-infra/app-files-sha256: 3234a639d63415861e93e0c10b86e400bdc3b2410b2d63e17e0380e1f83402fa
+        fishing-infra/app-files-sha256: "3fe7bf610a6abd119f792e581e3802161ba8c1854a6acb0dbf3b72397b791638"
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false

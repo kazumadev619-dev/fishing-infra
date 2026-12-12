@@ -36,8 +36,7 @@ FishingConditionsApp の `k8s/` を Flux の形に移したもの。Flux の Kus
 
 ## Secret（オーナーが Mac で作る）
 
-この PR には暗号化ファイルを**入れていない**。`secrets/kustomization.yaml` の `resources` は `[]`。
-値は読まず、コミットもしない。作り方は #26 の `docs/fishing-api-secrets.md` の「A. Next の Secret を移す」と
+オーナーが作った暗号化ファイルをこの PR に入れてある。値は読まず、コミットもしない。作り方は `docs/fishing-api-secrets.md` の「A. Next の Secret を移す」と
 同じ（FishingConditionsApp の `k8s/secret.enc.yaml` を、受取人を替えて移す）。
 
 - ファイル: `apps/fishing-app/secrets/secret.enc.yaml`。`.sops.yaml` の `apps/` 用のルール（開発者鍵、recovery 鍵、クラスタ鍵の3つ。CI 鍵は入れない）で暗号化する。
@@ -53,12 +52,10 @@ FishingConditionsApp の `k8s/` を Flux の形に移したもの。Flux の Kus
   | `OPENWEATHERMAP_API_KEY`、`GOOGLE_MAPS_API_KEY`、`RESEND_API_KEY`、`EMAIL_FROM` | 外部 API とメール |
   | `INTERNAL_TOKEN_SECRET`（足す） | Go（fishing-api）を呼ぶ内部トークンの鍵。fishing-api の Secret と同じ値 |
 
-- ファイルができたら、同じ PR で次の2つをする。
-  1. `secrets/kustomization.yaml` の `resources` を `[]` から `- secret.enc.yaml` にする。
-  2. 下の注釈3か所を `sops.lastmodified` にそろえる。
+- `secrets/kustomization.yaml` の `resources` に `secret.enc.yaml` を足してある。
+- 下の注釈3か所は、`sops.lastmodified` にそろえてある。Secret を作り直したら、そろえ直す。
 
 `verify` は、Secret が段の `build` に無いと落ちる（`fishing-app-secret がどの段の build にも無い`）。
-暗号化ファイルを足すまで、この PR の `verify` は赤いままになる。
 
 ## Pod を入れ替える注釈
 
@@ -77,8 +74,8 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 (cd apps/fishing-app/app && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-64)
 ```
 
-`secret-lastmodified` は `unset` のまま置いてある（Secret が無いので）。`verify` が Secret と注釈の一致を確かめる。
-`app-files-sha256` は今の `app/` の値を入れてある。#32 が main に入ると、`verify` が `app/` の今の sha256 との一致を確かめる
+`secret-lastmodified` は Secret の `sops.lastmodified` にそろえてある。`verify` が Secret と注釈の一致を確かめる。
+`app-files-sha256` は今の `app/` の値を入れてある（`secret-lastmodified` を入れたとき書き換えた）。#32 が main に入ると、`verify` が `app/` の今の sha256 との一致を確かめる
 （**#32 を先にマージする**。`scripts/ci` は main から読まれるため、それまでは確かめられない）。マージしたあとは、`Update images` も
 `app/` の digest を書き換えるときに、この注釈を計算し直す。手で `app/` を変えたときは、上のコマンドで書き換える。
 

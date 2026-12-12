@@ -32,7 +32,7 @@ spec:
         app.kubernetes.io/component: web
       annotations:
         # secrets/secret.enc.yaml の sops.lastmodified にそろえる（../README.md）
-        fishing-infra/secret-lastmodified: unset
+        fishing-infra/secret-lastmodified: "2026-12-07T13:36:29Z"
     spec:
       # このアプリは k8s API を使わない
       automountServiceAccountToken: false
