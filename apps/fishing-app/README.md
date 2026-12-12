@@ -25,6 +25,8 @@ FishingConditionsApp の `k8s/` を Flux の形に移したもの。Flux の Kus
 3つの `kustomization.yaml` の `images` は、タグ `sha-0000000-0-0` と digest が全部 0 の**仮の値**。
 署名付きのイメージは FishingConditionsApp#555（`deploy.yml` を build と署名だけにする）が作る。
 **#555 のあとに、署名付きのタグと digest（`fishing-app` と `fishing-app-migrator`）へ差し替える。**
+最初の署名付きイメージは、今の本番と同じコードで作る（オーナーの決定、2026-12-12）。#555（#572、#573）だけを `main` に入れる
+FishingConditionsApp の別の PR が先に入り、その `deploy.yml` が作る。`develop` の昇格（FishingConditionsApp#588）は、この切り替えのあと。
 差し替えるまでは `verify` の `cosign verify` が通らず、suspend も外せない。
 
 - 同じ digest にそろえる（`fishing-app` は `pre-rollout/`、`app/`、`smoke/` の3か所。`fishing-app-migrator` は `pre-rollout/` だけ）。
