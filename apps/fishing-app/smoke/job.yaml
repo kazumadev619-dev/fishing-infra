@@ -67,7 +67,7 @@ spec:
                 for (const [name, check] of Object.entries(checks)) {
                   let ok = false;
                   let why = '';
-                  try { ok = await check(); } catch (e) { why = ` (${e.code ?? e.name})`; }
+                  try { ok = await check(); } catch (e) { why = ` (${e.cause?.code ?? e.code ?? e.name})`; }
                   console.log(`${ok ? 'OK' : 'NG'}: ${name}${why}`);
                   if (!ok) failed++;
                 }

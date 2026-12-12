@@ -30,8 +30,8 @@ FishingConditionsApp の `k8s/` を Flux の形に移したもの。Flux の Kus
 - 同じ digest にそろえる（`fishing-app` は `pre-rollout/`、`app/`、`smoke/` の3か所。`fishing-app-migrator` は `pre-rollout/` だけ）。
 - 差し替えたら、`smoke/job.yaml` の `fishing-infra/app-files-sha256` も書き換える（下の「Pod を入れ替える注釈」）。
 - **初回の差し替えは、この PR に手で反映する。** `Update images` の workflow は、main の `apps/fishing-app/` だけを見るので、
-  この PR がマージされる前は使えない。#32 と #26 を先に main に入れ、#555 のあとに、署名付きの digest、`secret.enc.yaml`、
-  `secret-lastmodified`、`app-files-sha256` をこの PR に反映して、`verify` を緑にしてからマージする。
+  この PR がマージされる前は使えない。#32 と #26 は main に入っている。`secret.enc.yaml`、`secret-lastmodified` はこの PR に入っている。
+  #555 のあとに、署名付きの digest と `app-files-sha256` をこの PR に反映して、`verify` を緑にしてからマージする。
   マージのあとの、タグを上げる PR は `Update images` が作る（`app-files-sha256` も計算し直す）。
 
 ## Secret（オーナーが Mac で作る）
@@ -75,8 +75,8 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 ```
 
 `secret-lastmodified` は Secret の `sops.lastmodified` にそろえてある。`verify` が Secret と注釈の一致を確かめる。
-`app-files-sha256` は今の `app/` の値を入れてある（`secret-lastmodified` を入れたとき書き換えた）。#32 が main に入ると、`verify` が `app/` の今の sha256 との一致を確かめる
-（**#32 を先にマージする**。`scripts/ci` は main から読まれるため、それまでは確かめられない）。マージしたあとは、`Update images` も
+`app-files-sha256` は今の `app/` の値を入れてある（`secret-lastmodified` を入れたとき書き換えた）。`verify` が `app/` の今の sha256 との一致を確かめる
+（#32 は main に入っているので、`verify` が確かめる）。マージしたあとは、`Update images` も
 `app/` の digest を書き換えるときに、この注釈を計算し直す。手で `app/` を変えたときは、上のコマンドで書き換える。
 
 ## 適用の手順（すべてオーナーの承認のあと、オーナーが実行する）
@@ -88,7 +88,7 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 - #14 の手順 1〜6（段0。Flux と `sops-age`）が済んでいる。#23（`clusters/pi/`）が main にある。
 - FishingConditionsApp#555 が済み、署名付きのタグと digest に**差し替えた**この PR が、`verify` が緑のまま main に入っている。
   このタグは、アプリのコードが今の本番と同じもの（#12 の 7 の手順 3）。
-- #26（`docs/fishing-api-secrets.md`。下の「Secret を照らす」が `get` 関数を使う）が main にある。
+- #26（`docs/fishing-api-secrets.md`）は main にある。下の「Secret を照らす」は、その手順 0 の関数を使う。
 - `flux` コマンドが Pi にある（版は Flux に合わせる。下の `flux diff`、`flux resume`、`flux suspend` で使う）。
 - `app/config.env` が、FishingConditionsApp の main の `k8s/config.env` と同じ値になっている（コメントと、`k8s/` を指す参照は除く）。
   ConfigMap の名前のハッシュが今の本番と同じになることでも確かめられる（手元で `kustomize build apps/fishing-app/app` の名前を、
@@ -97,9 +97,13 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
   ```bash
   git -C <FishingConditionsApp の clone> show origin/main:k8s/config.env | diff - apps/fishing-app/app/config.env
   ```
-- Secret の PR（上）が main に入っている。クラスタの `fishing-app-secret` と同じ値であることは、下の「Secret を照らす」で確かめる。
+- Secret の暗号文と注釈は、この PR に入っている（マージ済みであること）。クラスタの `fishing-app-secret` と同じ値であることは、下の「Secret を照らす」で確かめる。
 - FishingConditionsApp の `deploy.yml` の deploy ジョブと、本番の Secret・ConfigMap の変更が止まっている。
   Go 側の migration と同時にスキーマを変えない（fishing-api の README の手順の注意）。
+- **Pi の作業の順番**（オーナーの決定、2026-12-12）: #16（Next を Flux に）→ #18（後片付け）→ #17（fishing-api）。
+  #16 の段1は、Prisma の `db-migrate`（`fishing-app-db-migrate`）を流す。fishing-api の goose の migrate は #17 の作業で、#16 のあと。
+  fishing-api の goose が本番で成功したら、この段1から Prisma の db-migrate を外す（`clusters/pi/README.md` の「(c) を終えて deploy を再開する」の2と同じ）。
+  それまでは Go の migrate と両方からスキーマを変えない。
 
 ### 1. 取り込みを待って、Kustomization を作る（Pi）
 
@@ -144,9 +148,11 @@ flux diff kustomization fishing-app-smoke --path apps/fishing-app/smoke
 Mac（`docs/fishing-api-secrets.md` の手順 0 の関数を読み込んだ `bash` で。`$APP` は `apps/fishing-app/secrets/secret.enc.yaml`）:
 
 ```bash
-for k in $(sops -d --output-type json "$APP" | jq -r '.stringData // {} | keys[]'); do
+json=$(sops -d --output-type json "$APP") && [ -n "$json" ] || { echo "NG: $APP を復号できない" >&2; false; }
+for k in $(printf '%s' "$json" | jq -r '((.data // {}) + (.stringData // {})) | keys[]'); do
   printf '%s %s\n' "$k" "$(get "$APP" "$k" | shasum -a 256 | cut -c1-64)"
 done | sort
+unset json
 ```
 
 Pi:
@@ -227,7 +233,11 @@ Role に ConfigMap の `delete` は無いので、Flux は消さない。オー�
   タグを上げる PR が1回通るまで消さない（#16 の手順）。
 - **`kubectl delete kustomization` と `flux delete kustomization` は使わない。** `prune: true` の段（1〜3）は、適用したもの
   （本番の Deployment など）も消えるおそれがある（`deletionPolicy: Orphan` を付けたが、動きは未確認）。
-- 段1〜3を一度も外していなければ、`kubectl delete -f clusters/pi/fishing-app-flux.yaml` で適用の前に戻る。
+- 4件とも一度も外していなければ、`kubectl delete -f clusters/pi/fishing-app-flux.yaml` で適用の前に戻る。
+- **段0を外したあとは、`fishing-app-secret` が既に書き換わっている。** 段0は `prune: false` なので、suspend や revert では元に戻らない
+  （旧い値は、FishingConditionsApp の `k8s/secret.enc.yaml` と、Secret を直した PR の revert で書き戻す）。
+- 段2を外して rollout が起きたあとは、Deployment を前の ReplicaSet に戻す。`kubectl -n fishing rollout undo deploy/fishing-app`
+  （戻り先の ConfigMap を消していないことを、「古い ConfigMap を消す」の条件で守っている）。そのあとで、後ろの段から suspend する。
 - 段2の Kustomization を誤って削除すると、Role に delete が無いので削除が終わらない（Deployment などは動いたまま）。
   finalizer を外して、定義を適用し直す。4件とも `suspend: true` に戻るので、段0から外し直す。
 
