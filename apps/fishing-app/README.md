@@ -20,20 +20,15 @@ FishingConditionsApp の `k8s/` を Flux の形に移したもの。Flux の Kus
 - Role（`clusters/pi/fishing-app.yaml`）に Deployment、Service、ConfigMap、Ingress の `delete` は無い。
   定義から外すと `PruneFailed` で Ready=False になり、消し忘れに気づける。
 
-## タグと digest は PLACEHOLDER
+## タグと digest
 
-3つの `kustomization.yaml` の `images` は、タグ `sha-0000000-0-0` と digest が全部 0 の**仮の値**。
-署名付きのイメージは FishingConditionsApp#555（`deploy.yml` を build と署名だけにする）が作る。
-**#555 のあとに、署名付きのタグと digest（`fishing-app` と `fishing-app-migrator`）へ差し替える。**
-最初の署名付きイメージは、今の本番と同じコードで作る（オーナーの決定、2026-12-12）。#555（#572、#573）だけを `main` に入れる
-FishingConditionsApp の別の PR が先に入り、その `deploy.yml` が作る。`develop` の昇格（FishingConditionsApp#588）は、この切り替えのあと。
-差し替えるまでは `verify` の `cosign verify` が通らず、suspend も外せない。
+3つの `kustomization.yaml` の `images` は、署名付きのタグ `sha-3ab1901-28-1` と digest に差し替え済み。
+FishingConditionsApp の Deploy run 49111280299（`3ab1901`、今の本番と同じコードで作った。オーナーの決定、2026-12-12）が作った。
+`cosign verify`（`verify_apps.py` と同じ issuer と identity）で、2つとも署名を確かめてある。`develop` の昇格（FishingConditionsApp#588）は、この切り替えのあと。
 
-- 同じ digest にそろえる（`fishing-app` は `pre-rollout/`、`app/`、`smoke/` の3か所。`fishing-app-migrator` は `pre-rollout/` だけ）。
-- 差し替えたら、`smoke/job.yaml` の `fishing-infra/app-files-sha256` も書き換える（下の「Pod を入れ替える注釈」）。
-- **初回の差し替えは、この PR に手で反映する。** `Update images` の workflow は、main の `apps/fishing-app/` だけを見るので、
-  この PR がマージされる前は使えない。#32 と #26 は main に入っている。`secret.enc.yaml`、`secret-lastmodified` はこの PR に入っている。
-  #555 のあとに、署名付きの digest と `app-files-sha256` をこの PR に反映して、`verify` を緑にしてからマージする。
+- `fishing-app` は `pre-rollout/`、`app/`、`smoke/` の3か所、`fishing-app-migrator` は `pre-rollout/` だけ。同じ digest にそろえる。
+- `app/` の `images` を変えたので、`smoke/job.yaml` の `fishing-infra/app-files-sha256` も書き換えてある（下の「Pod を入れ替える注釈」）。
+- 初回の差し替えは、この PR に手で反映した（`Update images` は main の `apps/fishing-app/` だけを見るため、この PR のマージ前は使えない）。
   マージのあとの、タグを上げる PR は `Update images` が作る（`app-files-sha256` も計算し直す）。
 
 ## Secret（オーナーが Mac で作る）
@@ -88,7 +83,7 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 ### 適用の前にそろえるもの
 
 - #14 の手順 1〜6（段0。Flux と `sops-age`）が済んでいる。#23（`clusters/pi/`）が main にある。
-- FishingConditionsApp#555 が済み、署名付きのタグと digest に**差し替えた**この PR が、`verify` が緑のまま main に入っている。
+- 署名付きのタグと digest に差し替えた（FishingConditionsApp の Deploy run 49111280299）この PR が、`verify` が緑のまま main に入っている。
   このタグは、アプリのコードが今の本番と同じもの（#12 の 7 の手順 3）。
 - #26（`docs/fishing-api-secrets.md`）は main にある。下の「Secret を照らす」は、その手順 0 の関数を使う。
 - `flux` コマンドが Pi にある（版は Flux に合わせる。下の `flux diff`、`flux resume`、`flux suspend` で使う）。
