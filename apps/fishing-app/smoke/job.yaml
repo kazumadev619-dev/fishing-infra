@@ -24,7 +24,7 @@ spec:
         # secrets/secret.enc.yaml の sops.lastmodified にそろえる（../README.md）。この Job は Secret を読まない
         fishing-infra/secret-lastmodified: "2026-12-07T13:36:29Z"
         # ../app/ のファイル全体の sha256。app/ を変えたら書き換える（../README.md）
-        fishing-infra/app-files-sha256: "94da5a6e74f9989da07ca888827860f31d4c6817ef447e2b2b98ee399bb0a01a"
+        fishing-infra/app-files-sha256: "12904a90cc85d94432e6bd326decc31848082ad0b58bca7a321a42b8bb9a97b5"
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false

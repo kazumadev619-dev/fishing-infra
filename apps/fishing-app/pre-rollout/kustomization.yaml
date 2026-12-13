@@ -6,9 +6,9 @@ resources:
 - job.yaml
 # 署名付きのイメージ（FishingConditionsApp の Deploy run 49111280299）。他の段の images と同じ値にする（../README.md）。
 images:
-- digest: sha256:04a24d8d8cc10a64bbf34a0633dd39a6c13575cc8ccb4cc940d15b70d765b568
+- digest: sha256:77398af87e91a7f4755c313f106177a7e889291a680ce3946dbc438b358beb3b
   name: ghcr.io/kazumadev619-dev/fishing-app
-  newTag: sha-3ab1901-28-1
-- digest: sha256:24f9f3ce1af36405b54b482a3cc655091b7fe0bdce595a5a1326ef0674a8118e
+  newTag: sha-681d85d-29-1
+- digest: sha256:e5476ecc7ccd9d447f37b2212167957b15fe6e17281944de5c416302a0025a70
   name: ghcr.io/kazumadev619-dev/fishing-app-migrator
-  newTag: sha-3ab1901-28-1
+  newTag: sha-681d85d-29-1
