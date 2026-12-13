@@ -1,0 +1,14 @@
+# 段1: db-check（initContainer）と prisma migrate の Job（Flux の Kustomization fishing-app-pre-rollout）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fishing
+resources:
+- job.yaml
+# 署名付きのイメージ（FishingConditionsApp の Deploy run 49111280299）。他の段の images と同じ値にする（../README.md）。
+images:
+- digest: sha256:04a24d8d8cc10a64bbf34a0633dd39a6c13575cc8ccb4cc940d15b70d765b568
+  name: ghcr.io/kazumadev619-dev/fishing-app
+  newTag: sha-3ab1901-28-1
+- digest: sha256:24f9f3ce1af36405b54b482a3cc655091b7fe0bdce595a5a1326ef0674a8118e
+  name: ghcr.io/kazumadev619-dev/fishing-app-migrator
+  newTag: sha-3ab1901-28-1
