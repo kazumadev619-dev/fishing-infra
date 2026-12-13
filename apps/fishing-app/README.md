@@ -112,10 +112,10 @@ curl -fsSLO "$u/flux_2.10.1_checksums.txt"
 ```
 
 ```bash
-sha256sum -c --ignore-missing "flux_2.10.1_checksums.txt"
+grep ' flux_2.10.1_linux_arm64.tar.gz$' "flux_2.10.1_checksums.txt" | sha256sum -c -
 ```
 
-`flux_2.10.1_linux_arm64.tar.gz: OK` が出たときだけ、次へ進む。`FAILED` や、行が何も出ないときは進めない。
+`flux_2.10.1_linux_arm64.tar.gz: OK` が出たときだけ、次へ進む。それ以外（`FAILED`、`No such file`、`no properly formatted` など）が出たとき、または終了コードが 0 でないときは進めない。
 
 ```bash
 tar -xzf "flux_2.10.1_linux_arm64.tar.gz" flux
@@ -128,10 +128,11 @@ echo "$PATH" | tr : '\n' | grep -Fx ~/.local/bin
 flux --version
 ```
 
-`grep` が何も出さない（PATH に `~/.local/bin` が無い）ときは、次を実行して、入り直す。
+`grep` が何も出さない（PATH に `~/.local/bin` が無い）ときは、次を実行して、入り直す（ssh をつなぎ直す）。
+Debian 系の既定の `~/.profile` には、`~/.local/bin` があれば PATH に足す記述が入っている。その場合は、次のコマンドは何も追記せず、入り直すだけで PATH に入る。2 回実行しても二重にならない。
 
 ```bash
-echo 'export PATH=~/.local/bin:$PATH' >> ~/.profile
+grep -qs '\.local/bin' ~/.profile || echo 'export PATH=~/.local/bin:$PATH' >> ~/.profile
 ```
 
 `flux --version` が「版」と同じ版を出せば完了。
@@ -139,7 +140,7 @@ echo 'export PATH=~/.local/bin:$PATH' >> ~/.profile
 ### 2. Pi から取得先に届かないとき（Mac など届く端末で取得して、scp で置く）
 
 Pi も Mac も `release-assets.githubusercontent.com` への接続が reset されることがある（2026-12-13 に起きた）。
-その場合は、届く端末で取得して照合し、tarball だけを Pi に置く。
+その場合は、届く端末で取得して照合し、tarball と checksums を Pi に置く。
 
 届く端末（Mac など）で取得し、**その端末で**照合する。Mac には `sha256sum` が無いことがあるので、`shasum -a 256 -c` を使う。
 
@@ -152,10 +153,11 @@ curl -fsSLO "$u/flux_2.10.1_checksums.txt"
 ```
 
 ```bash
-shasum -a 256 -c --ignore-missing "flux_2.10.1_checksums.txt"
+grep ' flux_2.10.1_linux_arm64.tar.gz$' "flux_2.10.1_checksums.txt" | shasum -a 256 -c -
 ```
 
-`OK` を確かめたら、tarball と checksums を Pi に置く（`<pi>` は ssh の接続先）。
+`flux_2.10.1_linux_arm64.tar.gz: OK` を確かめたら、tarball と checksums を Pi に置く。
+`<pi>` は ssh の接続先に置き換える（例: `ubuntu@<Pi の IP>`。自分が普段 Pi に ssh するときの `ユーザー名@ホスト` と同じ）。`<` と `>` は残さない。
 
 ```bash
 scp "flux_2.10.1_linux_arm64.tar.gz" "flux_2.10.1_checksums.txt" <pi>:/tmp/
@@ -165,10 +167,10 @@ Pi の bash で、scp のあとにも照合する。届く途中で壊れてい�
 
 ```bash
 cd /tmp
-sha256sum -c --ignore-missing "flux_2.10.1_checksums.txt"
+grep ' flux_2.10.1_linux_arm64.tar.gz$' "flux_2.10.1_checksums.txt" | sha256sum -c -
 ```
 
-`OK` なら、上の「1.」の `tar` 以降（取り出し、`~/.local/bin` に置く、PATH と `flux --version` の確認）を同じように行う。
+`flux_2.10.1_linux_arm64.tar.gz: OK` なら、上の「1.」の `tar` 以降（取り出し、`~/.local/bin` に置く、PATH と `flux --version` の確認）を同じように行う。
 `/tmp` の tarball と checksums は、入れたあとに消してよい。
 
 ## 適用の手順（すべてオーナーの承認のあと、オーナーが実行する）
