@@ -76,6 +76,101 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 （#32 は main に入っているので、`verify` が確かめる）。マージしたあとは、`Update images` も
 `app/` の digest を書き換えるときに、この注釈を計算し直す。手で `app/` を変えたときは、上のコマンドで書き換える。
 
+## flux CLI を Pi に入れる
+
+下の「適用の手順」の `flux` コマンドは、Pi に flux CLI がある前提で書いてある。Pi に入っていないときだけ、この節で入れる。
+
+### 0. すでに入っているか確かめる（入っていれば、この節は何もしない）
+
+```bash
+command -v flux && flux --version
+```
+
+版が下の「版」と同じなら、何もしなくてよい。何も出なければ、下の手順で入れる。
+
+### 版
+
+版は、Flux のクラスタ側（`clusters/pi/flux-system/gotk-components.yaml`）に合わせる。リポジトリの中で確かめる。
+
+```bash
+grep -m1 'Flux Version' clusters/pi/flux-system/gotk-components.yaml
+```
+
+2026-12-13 時点は `v2.10.1`。クラスタ側の版は、flux CLI が入ったあとの `flux version`（`flux:` が CLI、`distribution:` と各 controller がクラスタ）でも見られる。
+
+### 1. Pi から取得できるとき（Pi の bash）
+
+公式のリリース（[fluxcd/flux2 の Releases](https://github.com/fluxcd/flux2/releases)）の `linux_arm64` の tarball と `checksums.txt` を使う。
+別の版にするときは、下のコマンドの `2.10.1` をすべて書き換える。
+
+```bash
+d=$(mktemp -d)
+cd "$d"
+u=https://github.com/fluxcd/flux2/releases/download/v2.10.1
+curl -fsSLO "$u/flux_2.10.1_linux_arm64.tar.gz"
+curl -fsSLO "$u/flux_2.10.1_checksums.txt"
+```
+
+```bash
+sha256sum -c --ignore-missing "flux_2.10.1_checksums.txt"
+```
+
+`flux_2.10.1_linux_arm64.tar.gz: OK` が出たときだけ、次へ進む。`FAILED` や、行が何も出ないときは進めない。
+
+```bash
+tar -xzf "flux_2.10.1_linux_arm64.tar.gz" flux
+mkdir -p ~/.local/bin
+install -m 0755 flux ~/.local/bin/flux
+```
+
+```bash
+echo "$PATH" | tr : '\n' | grep -Fx ~/.local/bin
+flux --version
+```
+
+`grep` が何も出さない（PATH に `~/.local/bin` が無い）ときは、次を実行して、入り直す。
+
+```bash
+echo 'export PATH=~/.local/bin:$PATH' >> ~/.profile
+```
+
+`flux --version` が「版」と同じ版を出せば完了。
+
+### 2. Pi から取得先に届かないとき（Mac など届く端末で取得して、scp で置く）
+
+Pi も Mac も `release-assets.githubusercontent.com` への接続が reset されることがある（2026-12-13 に起きた）。
+その場合は、届く端末で取得して照合し、tarball だけを Pi に置く。
+
+届く端末（Mac など）で取得し、**その端末で**照合する。Mac には `sha256sum` が無いことがあるので、`shasum -a 256 -c` を使う。
+
+```bash
+d=$(mktemp -d)
+cd "$d"
+u=https://github.com/fluxcd/flux2/releases/download/v2.10.1
+curl -fsSLO "$u/flux_2.10.1_linux_arm64.tar.gz"
+curl -fsSLO "$u/flux_2.10.1_checksums.txt"
+```
+
+```bash
+shasum -a 256 -c --ignore-missing "flux_2.10.1_checksums.txt"
+```
+
+`OK` を確かめたら、tarball と checksums を Pi に置く（`<pi>` は ssh の接続先）。
+
+```bash
+scp "flux_2.10.1_linux_arm64.tar.gz" "flux_2.10.1_checksums.txt" <pi>:/tmp/
+```
+
+Pi の bash で、scp のあとにも照合する。届く途中で壊れていないことを、Pi 側でも確かめる。
+
+```bash
+cd /tmp
+sha256sum -c --ignore-missing "flux_2.10.1_checksums.txt"
+```
+
+`OK` なら、上の「1.」の `tar` 以降（取り出し、`~/.local/bin` に置く、PATH と `flux --version` の確認）を同じように行う。
+`/tmp` の tarball と checksums は、入れたあとに消してよい。
+
 ## 適用の手順（すべてオーナーの承認のあと、オーナーが実行する）
 
 このディレクトリの Kustomization は、Flux が自動では適用しない。**初回は本番の DB に db-check と migrate が流れ、rollout も起きる。**
@@ -86,7 +181,7 @@ grep -E '^ *lastmodified:' apps/fishing-app/secrets/secret.enc.yaml
 - 署名付きのタグと digest に差し替えた（FishingConditionsApp の Deploy run 49111280299）この PR が、`verify` が緑のまま main に入っている。
   このタグは、アプリのコードが今の本番と同じもの（#12 の 7 の手順 3）。
 - #26（`docs/fishing-api-secrets.md`）は main にある。下の「Secret を照らす」は、その手順 0 の関数を使う。
-- `flux` コマンドが Pi にある（版は Flux に合わせる。下の `flux diff`、`flux resume`、`flux suspend` で使う）。
+- `flux` コマンドが Pi にある（版は Flux に合わせる。下の `flux diff`、`flux resume`、`flux suspend` で使う）。入れ方と確かめ方は「[flux CLI を Pi に入れる](#flux-cli-を-pi-に入れる)」。
 - `app/config.env` が、FishingConditionsApp の main の `k8s/config.env` と同じ値になっている（コメントと、`k8s/` を指す参照は除く）。
   ConfigMap の名前のハッシュが今の本番と同じになることでも確かめられる（手元で `kustomize build apps/fishing-app/app` の名前を、
   Pi の `kubectl -n fishing get deploy fishing-app -o jsonpath='{.spec.template.spec.containers[0].envFrom[0].configMapRef.name}'` と見比べる）。
