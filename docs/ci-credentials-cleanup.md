@@ -46,7 +46,7 @@ GitHub と Cloudflare の画面の操作もオーナーが行う。値は読ま�
 | 4 | SOPS の recipients から CI 鍵を外す PR | git の revert |
 | 5 | トンネルの経路、Access のアプリ、DNS | 経路は revert と Pi での適用。Access のアプリは作り直し |
 | 6 | 写しの確認 | — |
-| 7 | `bootstrap.sh`、README を直す PR（4 と同じ PR にまとめてよい） | git の revert |
+| 7 | `bootstrap.sh`、README を直す PR（4 は別。実施日に同じ PR か別の PR で） | git の revert |
 | 8 | #1 を閉じる | issue を開け直す |
 
 1 → 2 → 3 は、間に 1 日以上あけなくてよいが、**1 の直後に、タグを上げる PR が通ること（またはスモークテストが Ready のまま）を 1 回見てから** 2 に進む。
@@ -288,7 +288,7 @@ kubectl get secrets -A --no-headers | grep -c -i -E 'ci-deployer|kubeconfig'   #
 
 ## 7. `bootstrap.sh` と README の記述を直す
 
-PR で直す（4 と同じ PR にまとめてよい）。この PR で消すファイルと、直す記述は次のとおり。
+PR で直す（4 は含めない。上の 4 のとおり）。この PR で消すファイルと、直す記述は次のとおり。
 
 | 対象 | 直し方 |
 |---|---|

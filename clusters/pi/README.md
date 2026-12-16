@@ -206,7 +206,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/health
 コマンドの履歴に残さない。
 
 ```bash
-cloudflared access tcp --hostname k8s.kazuma-lab.com --url 127.0.0.1:16443   # 端末1
+cloudflared access tcp --hostname <k8s-api のホスト名> --url 127.0.0.1:16443   # 端末1
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:16443/readyz     # 端末2。401 か 200 なら届いている
 ```
 

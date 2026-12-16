@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fishing-infra/bootstrap.sh
-# Pi 上で実行する。冪等。CI からは実行しない（cloudflared を壊すと
-# クラスタへの到達性そのものを失うため、常に手元から適用する）。
+# Pi 上で実行する。冪等。CI からは実行しない（cloudflared の適用と、Secret の復号を
+# 手元に限るため。アプリの適用は Flux が行う）。
 set -euo pipefail
 [ -z "${CI:-}" ] || { echo "CI からは実行しない" >&2; exit 1; }
 

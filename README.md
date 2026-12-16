@@ -6,9 +6,8 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 ## 所有の境界
 
 `manifests/`（共有の基盤、cloudflared、監視の収集）と、Flux の定義とアプリごとの権限（[`clusters/pi/`](clusters/pi/README.md)）は
-このリポジトリが所有する。fishing-api の定義は [`apps/fishing-api/`](apps/fishing-api/README.md) にあり、Fishing-api はマニフェストを持たない。
-FishingConditionsApp は自分の
-Deployment / Service / Ingress / ConfigMap / Secret / Job のみを持つ。
+このリポジトリが所有する。アプリの定義も [`apps/fishing-app/`](apps/fishing-app/README.md) と [`apps/fishing-api/`](apps/fishing-api/README.md) にあり、
+FishingConditionsApp と Fishing-api はマニフェストを持たない（イメージを ghcr に push するだけ）。
 アプリの Secret は `apps/` に置き、Flux が適用する。初回の Secret の作成はオーナーが行う（[`clusters/pi/README.md`](clusters/pi/README.md)）。
 CI はクラスタに入らない（デプロイは Flux のプル型）。
 
