@@ -9,7 +9,8 @@ Raspberry Pi 5 上の k3s クラスタで、`FishingConditionsApp`（Next.js）�
 このリポジトリが所有する。fishing-api の定義は [`apps/fishing-api/`](apps/fishing-api/README.md) にあり、Fishing-api はマニフェストを持たない。
 FishingConditionsApp は自分の
 Deployment / Service / Ingress / ConfigMap / Secret / Job のみを持つ。
-Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）。
+アプリの Secret は `apps/` に置き、Flux が適用する。初回の Secret の作成はオーナーが行う（[`clusters/pi/README.md`](clusters/pi/README.md)）。
+CI はクラスタに入らない（デプロイは Flux のプル型）。
 
 ## アプリリポジトリへの契約
 
@@ -43,11 +44,8 @@ Secret は `fishing-app-secret` だけで、いまの CI の Role では新規�
    ロールバックできる状態で行う。
 2. **age 秘密鍵**: 開発者鍵はパスワードマネージャ、recovery 鍵はオフライン保管。
    両方失うと git 上の全暗号文が永久に復号不能になる。
-3. **k3s を再構築した場合**: CA が変わるため、`scripts/make-kubeconfig.sh` を再実行して
-   GitHub Secrets の `KUBECONFIG_B64` を更新する。
-4. **CI トークンを失効させる場合**: `kubectl -n fishing delete secret ci-deployer-token`
-   → `kubectl apply -f manifests/rbac/token-secret.yaml` → kubeconfig 再生成 →
-   GitHub Secrets 更新。
+3. **k3s を再構築した場合**: Flux の再導入と、`sops-age` の Secret の再作成が要る
+   （[`clusters/pi/README.md`](clusters/pi/README.md)）。GitHub に置く資格情報は無い。
 
 ## 監視（Grafana Cloud）
 
@@ -71,11 +69,7 @@ Secret は `fishing-app-secret` だけで、いまの CI の Role では新規�
 - recipient を増減したら `sops updatekeys <file>` で既存暗号文を更新する。
 - 鍵が漏洩したら、現在値だけでなく **git 履歴上の全バージョンの値**をローテーションする。
 
-## 疎通確認済みの経路（2026-08-13）
+## 確認済みの設定（2026-08-13）
 
-- `cloudflared access tcp --hostname k8s.kazuma-lab.com --url 127.0.0.1:6443` +
-  `server: https://127.0.0.1:6443` の kubeconfig で `kubectl get pods -n fishing` が通ることを確認。
-- service token は環境変数 `TUNNEL_SERVICE_TOKEN_ID` / `TUNNEL_SERVICE_TOKEN_SECRET` で渡す
-  （`CF_ACCESS_*` という名前の環境変数は cloudflared が読まない）。
 - `/api/*` の Cloudflare キャッシュ無効化ルール（`bypass-cache-api`）を作成済み。
   動作確認（`cf-cache-status` ヘッダ）の記録は無い。

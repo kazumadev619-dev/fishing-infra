@@ -33,14 +33,8 @@ kubectl apply -f manifests/cloudflared/deployment.yaml
 echo "==> redis"
 kubectl apply -f manifests/redis/
 
-echo "==> RBAC"
-kubectl apply -f manifests/rbac/
-
 echo "==> ロールアウト待ち"
 kubectl -n cloudflared rollout status deploy/cloudflared --timeout=180s
 kubectl -n fishing rollout status deploy/redis --timeout=180s
-
-echo "==> CI 用 ServiceAccount の実効権限"
-kubectl auth can-i --list --as=system:serviceaccount:fishing:ci-deployer -n fishing
 
 echo "==> 完了"

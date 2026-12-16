@@ -146,7 +146,8 @@ flux get kustomizations                                                      # �
 
 ## 4. CI 鍵を `.sops.yaml` の recipients から外す
 
-PR で行う（手順 7 の PR にまとめてよい）。**値を読まない。** `sops -d` は使わない。
+PR で行う。**手順 7 の PR には含めない**: `.sops.yaml` だけ直すと `test_recipients_match_sops_yaml` が落ち、暗号文の更新（`sops updatekeys`。データ鍵の復号を伴う）と同じ PR でないと緑にならないため。
+実施日にオーナーが、`.sops.yaml` の編集と下の 2 を 1 つの PR で出す。**値を読まない。** `sops -d` は使わない。
 
 対象は [`.sops.yaml`](../.sops.yaml) の `manifests/` のルール（recipients は 開発者鍵 / CI 鍵 / recovery 鍵）。`apps/` のルールには CI 鍵は入っていない。
 `manifests/` のルールに当たる暗号文は、cloudflared の Secret と監視の Secret の 2 ファイル。
