@@ -153,6 +153,7 @@ PR で行う。**手順 7 の PR には含めない**: `.sops.yaml` だけ直す
 `manifests/` のルールに当たる暗号文は、cloudflared の Secret と監視の Secret の 2 ファイル。
 
 1. `.sops.yaml` の `manifests/` のルールの `age` から、CI 鍵の行を消す。先頭のコメント（「recipient は開発者鍵・CI 鍵・recovery 鍵の3つ」）も直す。
+   `README.md` の「シークレット運用」の recipients の説明（いまは 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つで、実態と合っている）も、同じ PR で「開発者鍵 / recovery 鍵」に直す。`apps/` のルールの説明はそのままでよい。
 2. Mac で、開発者鍵の秘密鍵が使える状態にして、2 ファイルの受取人を更新する。
 
 ```bash
@@ -298,7 +299,6 @@ PR で直す（4 は含めない。上の 4 のとおり）。この PR で消�
 | `README.md` の「所有の境界」 | 「Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）」を、Flux の形（Secret は `apps/`、初回の Secret の作成はオーナーが行う。[`clusters/pi/README.md`](../clusters/pi/README.md)）に直す。FishingConditionsApp が持つものの記述も、#16 のあとの実態に合わせる |
 | `README.md` の「災害復旧」 3 | `make-kubeconfig.sh` と `KUBECONFIG_B64` の記述を消し、k3s を再構築したときは Flux の再導入と `sops-age` の Secret の再作成（`clusters/pi/README.md`）に向ける |
 | `README.md` の「災害復旧」 4 | 「CI トークンを失効させる場合」を消す |
-| `README.md` の「シークレット運用」 | recipients を「開発者鍵 / recovery 鍵」（`manifests/` のルール）に直す。`apps/` のルールの説明も合わせる |
 | `README.md` の「疎通確認済みの経路」 | 5 を実行した場合、節ごと消す（経路が無くなる） |
 | `docs/README.md` の地図 | 「共有基盤の manifest」の行から `rbac/` を外す（`test_map_links_exist` はリンク先しか見ないので、テストでは気づけない） |
 | `.sops.yaml` | 4 のとおり |
