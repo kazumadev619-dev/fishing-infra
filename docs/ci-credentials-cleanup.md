@@ -46,7 +46,7 @@ GitHub と Cloudflare の画面の操作もオーナーが行う。値は読ま�
 | 4 | SOPS の recipients から CI 鍵を外す PR | git の revert |
 | 5 | トンネルの経路、Access のアプリ、DNS | 経路は revert と Pi での適用。Access のアプリは作り直し |
 | 6 | 写しの確認 | — |
-| 7 | `bootstrap.sh`、README を直す PR（4 と同じ PR にまとめてよい） | git の revert |
+| 7 | `bootstrap.sh`、README を直す PR（4 は別。実施日に同じ PR か別の PR で） | git の revert |
 | 8 | #1 を閉じる | issue を開け直す |
 
 1 → 2 → 3 は、間に 1 日以上あけなくてよいが、**1 の直後に、タグを上げる PR が通ること（またはスモークテストが Ready のまま）を 1 回見てから** 2 に進む。
@@ -146,12 +146,14 @@ flux get kustomizations                                                      # �
 
 ## 4. CI 鍵を `.sops.yaml` の recipients から外す
 
-PR で行う（手順 7 の PR にまとめてよい）。**値を読まない。** `sops -d` は使わない。
+PR で行う。**手順 7 の PR には含めない**: `.sops.yaml` だけ直すと `test_recipients_match_sops_yaml` が落ち、暗号文の更新（`sops updatekeys`。データ鍵の復号を伴う）と同じ PR でないと緑にならないため。
+実施日にオーナーが、`.sops.yaml` の編集と下の 2 を 1 つの PR で出す。**値を読まない。** `sops -d` は使わない。
 
 対象は [`.sops.yaml`](../.sops.yaml) の `manifests/` のルール（recipients は 開発者鍵 / CI 鍵 / recovery 鍵）。`apps/` のルールには CI 鍵は入っていない。
 `manifests/` のルールに当たる暗号文は、cloudflared の Secret と監視の Secret の 2 ファイル。
 
 1. `.sops.yaml` の `manifests/` のルールの `age` から、CI 鍵の行を消す。先頭のコメント（「recipient は開発者鍵・CI 鍵・recovery 鍵の3つ」）も直す。
+   `README.md` の「シークレット運用」の recipients の説明（いまは 開発者鍵 / CI 鍵 / recovery 鍵 の 3 つで、実態と合っている）も、同じ PR で「開発者鍵 / recovery 鍵」に直す。`apps/` のルールの説明はそのままでよい。
 2. Mac で、開発者鍵の秘密鍵が使える状態にして、2 ファイルの受取人を更新する。
 
 ```bash
@@ -287,7 +289,7 @@ kubectl get secrets -A --no-headers | grep -c -i -E 'ci-deployer|kubeconfig'   #
 
 ## 7. `bootstrap.sh` と README の記述を直す
 
-PR で直す（4 と同じ PR にまとめてよい）。この PR で消すファイルと、直す記述は次のとおり。
+PR で直す（4 は含めない。上の 4 のとおり）。この PR で消すファイルと、直す記述は次のとおり。
 
 | 対象 | 直し方 |
 |---|---|
@@ -297,7 +299,6 @@ PR で直す（4 と同じ PR にまとめてよい）。この PR で消すフ�
 | `README.md` の「所有の境界」 | 「Secret は `fishing-app-secret` だけで、いまの CI の Role では新規作成できない（#1）」を、Flux の形（Secret は `apps/`、初回の Secret の作成はオーナーが行う。[`clusters/pi/README.md`](../clusters/pi/README.md)）に直す。FishingConditionsApp が持つものの記述も、#16 のあとの実態に合わせる |
 | `README.md` の「災害復旧」 3 | `make-kubeconfig.sh` と `KUBECONFIG_B64` の記述を消し、k3s を再構築したときは Flux の再導入と `sops-age` の Secret の再作成（`clusters/pi/README.md`）に向ける |
 | `README.md` の「災害復旧」 4 | 「CI トークンを失効させる場合」を消す |
-| `README.md` の「シークレット運用」 | recipients を「開発者鍵 / recovery 鍵」（`manifests/` のルール）に直す。`apps/` のルールの説明も合わせる |
 | `README.md` の「疎通確認済みの経路」 | 5 を実行した場合、節ごと消す（経路が無くなる） |
 | `docs/README.md` の地図 | 「共有基盤の manifest」の行から `rbac/` を外す（`test_map_links_exist` はリンク先しか見ないので、テストでは気づけない） |
 | `.sops.yaml` | 4 のとおり |
