@@ -18,6 +18,6 @@ generatorOptions:
     app.kubernetes.io/name: fishing-app
 # 署名付きのイメージ（FishingConditionsApp の Deploy run 49111280299）。他の段の images と同じ値にする（../README.md）。
 images:
-- digest: sha256:77398af87e91a7f4755c313f106177a7e889291a680ce3946dbc438b358beb3b
+- digest: sha256:ef210624708d1b6706ffe1034552699c7abc3b7bbe8de36aa84b6fa1d520b109
   name: ghcr.io/kazumadev619-dev/fishing-app
-  newTag: sha-681d85d-29-1
+  newTag: sha-2c88040-30-1
