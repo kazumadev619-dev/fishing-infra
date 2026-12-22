@@ -280,6 +280,27 @@ class Verify(Base):
     def test_yaml_without_kustomization_fails(self):
         self.assertIn("kustomization.yaml が無い", self.errors({"apps/fishing-app/loose/x.yaml": "a: 1\n"}))
 
+    def test_sourceignore_anywhere_fails(self):
+        for path in (".sourceignore", "docs/x/.sourceignore", "apps/fishing-app/app/.sourceignore"):
+            with self.subTest(path=path):
+                self.assertIn(f"{path}: .sourceignore は置けない", self.errors({path: ""}))
+                (self.root / path).unlink()
+
+    def test_yaml_not_referenced_by_kustomization_fails(self):
+        for name in ("extra.yaml", "extra.yml", "job-db-seed.yaml"):
+            with self.subTest(name=name):
+                path = f"apps/fishing-app/pre/{name}"
+                self.assertIn(f"{path}: kustomization.yaml が参照していない", self.errors({path: "a: 1\n"}))
+                (self.root / path).unlink()
+
+    def test_yaml_referenced_by_kustomization_passes(self):
+        out = self.errors({
+            "apps/fishing-app/pre/kustomization.yaml": kustomization(
+                ["./job.yaml"], [(MIG, D1)], "patches:\n  - path: patch.yml\n"),
+            "apps/fishing-app/pre/patch.yml":
+                "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  labels: {a: b}\n"})
+        self.assertEqual(out, "")
+
     def test_extensionless_kustomization_and_symlink_fail(self):
         (self.root / "apps/fishing-app").mkdir(parents=True)
         (self.root / "apps/fishing-app/link").symlink_to(self.tmp)

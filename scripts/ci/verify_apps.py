@@ -243,6 +243,10 @@ def build(root):
         if not (directory / "kustomization.yaml").is_file():
             errors.append(f"{name}: kustomization.yaml が無い")
             continue
+        docs = load((directory / "kustomization.yaml").read_text())
+        refs = {(directory / r).resolve() for d in docs for r in local_refs(d)}
+        errors += [f"{p.relative_to(root)}: kustomization.yaml が参照していない" for p in sorted(directory.iterdir())
+                   if p.suffix in (".yaml", ".yml") and p.name != "kustomization.yaml" and p.resolve() not in refs]
         built = subprocess.run(offline(["kustomize", "build", str(directory)]), capture_output=True, text=True)
         if built.returncode:
             errors.append(f"{name}: kustomize build に失敗\n{built.stderr.strip()}")
@@ -250,10 +254,6 @@ def build(root):
         if conform(built.stdout):
             errors.append(f"{name}: kubeconform に失敗")
         apps.setdefault(name.parts[1] if len(name.parts) > 1 else "", []).extend(load(built.stdout))
-    # kustomization に含めない db-seed も構文は確かめる
-    for seed in sorted(root.glob("apps/**/job-db-seed.yaml")):
-        if conform(seed.read_text()):
-            errors.append(f"{seed.relative_to(root)}: kubeconform に失敗")
     return apps, errors
 
 
@@ -386,6 +386,8 @@ def check_workload(app, docs):
 def verify(root):
     root = Path(root)
     errors = check_secret_files(root)
+    errors += [f"{p.relative_to(root)}: .sourceignore は置けない"
+               for p in sorted(root.rglob("*")) if p.name == ".sourceignore"]
     if errors:
         return errors  # 暗号化していないファイルがあるうちは build の出力をログに出さない
     errors = check_remote(root, stage_dirs(root))
