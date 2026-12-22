@@ -287,19 +287,64 @@ class Verify(Base):
                 (self.root / path).unlink()
 
     def test_yaml_not_referenced_by_kustomization_fails(self):
-        for name in ("extra.yaml", "extra.yml", "job-db-seed.yaml"):
+        for name in ("extra.yaml", "extra.yml", "job-db-seed.yaml", ".yaml", ".yml", ".x.yaml",
+                     "extra.YAML", "extra.Yml", "extra.json", ".json"):
             with self.subTest(name=name):
                 path = f"apps/fishing-app/pre/{name}"
-                self.assertIn(f"{path}: kustomization.yaml が参照していない", self.errors({path: "a: 1\n"}))
+                self.assertIn(f"{path}: kustomization.yaml が参照していない", self.errors({path: '{"a": 1}\n'}))
                 (self.root / path).unlink()
 
-    def test_yaml_referenced_by_kustomization_passes(self):
-        out = self.errors({
-            "apps/fishing-app/pre/kustomization.yaml": kustomization(
-                ["./job.yaml"], [(MIG, D1)], "patches:\n  - path: patch.yml\n"),
-            "apps/fishing-app/pre/patch.yml":
-                "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  labels: {a: b}\n"})
-        self.assertEqual(out, "")
+    def test_directory_with_any_manifest_name_needs_kustomization(self):
+        for name in (".yaml", "x.YML", ".json"):
+            with self.subTest(name=name):
+                path = f"apps/fishing-app/loose/{name}"
+                self.assertIn("loose: kustomization.yaml が無い", self.errors({path: '{"a": 1}\n'}))
+                (self.root / path).unlink()
+
+    def test_plaintext_secret_is_found_under_any_manifest_name(self):
+        for name in (".yaml", "s.YAML", "s.Yml", ".json", "s.JSON"):
+            with self.subTest(name=name):
+                path = f"apps/fishing-app/x/{name}"
+                self.write({path: json.dumps({"kind": "Secret", "stringData": {"A": "hunter2"}}, indent="\t")
+                            if name.lower().endswith("json") else secret(value="hunter2")})
+                out = "\n".join(verify_apps.check_secret_files(self.root))
+                self.assertIn("暗号化されていない", out)
+                self.assertNotIn("hunter2", out)
+                (self.root / path).unlink()
+
+    def test_resources_in_any_form_pass(self):
+        config_map = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c"}}
+        self.assertEqual(self.errors({
+            "apps/fishing-app/pre/kustomization.yaml": kustomization(["./job.yaml", "c.json"], [(MIG, D1)]),
+            "apps/fishing-app/pre/c.json": json.dumps(config_map, indent="\t")}), "")
+
+    def test_references_other_than_resources_do_not_count(self):
+        patch = "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  labels: {a: b}\n"
+        for extra in ("patches:\n  - path: x.yaml\n",
+                      "patches:\n  - path: x.yaml\n    target: {kind: Other}\n",
+                      "patchesStrategicMerge:\n  - x.yaml\n",
+                      "openapi:\n  path: x.yaml\n",
+                      "configMapGenerator:\n  - name: c\n    files: [x.yaml]\n",
+                      "---\nresources:\n  - x.yaml\n"):
+            with self.subTest(extra=extra):
+                out = self.errors({
+                    "apps/fishing-app/pre/kustomization.yaml": kustomization(["job.yaml"], [(MIG, D1)], extra),
+                    "apps/fishing-app/pre/x.yaml": patch})
+                self.assertIn("pre/x.yaml: kustomization.yaml が参照していない", out)
+
+    def test_resource_missing_from_build_output_fails(self):
+        job = workload("Job", "extra", MIG)
+        local = job.replace("  name: extra\n", "  name: extra\n  annotations:\n"
+                            "    config.kubernetes.io/local-config: 'true'\n", 1)
+        delete = ("patches:\n  - patch: |-\n      apiVersion: batch/v1\n      kind: Job\n"
+                  "      metadata: {name: extra}\n      $patch: delete\n")
+        for body, extra in ((local, ""), (job, delete)):
+            with self.subTest(extra=extra):
+                out = self.errors({
+                    "apps/fishing-app/pre/kustomization.yaml": kustomization(
+                        ["job.yaml", "x.yaml"], [(MIG, D1)], extra),
+                    "apps/fishing-app/pre/x.yaml": body})
+                self.assertIn("apps/fishing-app/pre: resources の Job/extra が build の出力に無い", out)
 
     def test_extensionless_kustomization_and_symlink_fail(self):
         (self.root / "apps/fishing-app").mkdir(parents=True)

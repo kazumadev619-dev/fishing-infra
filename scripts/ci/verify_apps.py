@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -79,6 +80,21 @@ def load(text):
     return [d for d in yaml.load_all(text, Loader=yaml.BaseLoader) if d]
 
 
+def is_manifest(path):
+    # Path.suffix は、名前が拡張子だけのファイル（.yaml など）で空になる
+    return path.name.lower().endswith((".yaml", ".yml", ".json")) and path.is_file()
+
+
+def read_docs(path):
+    text = path.read_text()
+    # タブで字下げした JSON は YAML として読めないので、JSON は JSON として読む
+    return [json.loads(text)] if path.name.lower().endswith(".json") else load(text)
+
+
+def resource_ids(docs):
+    return Counter((d.get("kind"), (d.get("metadata") or {}).get("name")) for d in docs)
+
+
 def text_or_empty(value):
     """文字列でないイメージは空にして、許されていないイメージとして落とす。"""
     return value if isinstance(value, str) else ""
@@ -113,14 +129,11 @@ def verified(ref, signer):
 def check_secret_files(root):
     errors = []
     files = set(root.rglob("*.enc.yaml")) | set(root.rglob("*.enc.yml"))
-    for suffix in ("yaml", "yml", "json"):
-        files |= set(root.glob(f"apps/**/*.{suffix}"))
+    files |= {p for p in (root / "apps").rglob("*") if is_manifest(p)}
     for path in sorted(files):
         name = path.relative_to(root)
         try:
-            text = path.read_text()
-            # タブで字下げした JSON は YAML として読めないので、JSON は JSON として読む
-            docs = [json.loads(text)] if path.suffix == ".json" else load(text)
+            docs = read_docs(path)
         except (yaml.YAMLError, ValueError):
             errors.append(f"{name}: YAML か JSON として読めない")  # 例外の文は中身を含むので出さない
             continue
@@ -212,7 +225,7 @@ def stage_dirs(root):
     """YAML があるディレクトリ。"""
     dirs = set()
     for path in (root / "apps").rglob("*"):
-        if path.suffix in (".yaml", ".yml", ".json") or path.name == "Kustomization":
+        if is_manifest(path) or path.name == "Kustomization":
             dirs.add(path.parent)
     return sorted(dirs)
 
@@ -243,17 +256,21 @@ def build(root):
         if not (directory / "kustomization.yaml").is_file():
             errors.append(f"{name}: kustomization.yaml が無い")
             continue
-        docs = load((directory / "kustomization.yaml").read_text())
-        refs = {(directory / r).resolve() for d in docs for r in local_refs(d)}
+        # kustomize が使うのは1つ目の文書だけ。リソースのファイルは resources からだけ入る
+        docs = read_docs(directory / "kustomization.yaml")[:1]
+        refs = {(directory / r).resolve() for d in docs for r in d.get("resources") or []}
         errors += [f"{p.relative_to(root)}: kustomization.yaml が参照していない" for p in sorted(directory.iterdir())
-                   if p.suffix in (".yaml", ".yml") and p.name != "kustomization.yaml" and p.resolve() not in refs]
+                   if is_manifest(p) and p.name != "kustomization.yaml" and p.resolve() not in refs]
         built = subprocess.run(offline(["kustomize", "build", str(directory)]), capture_output=True, text=True)
         if built.returncode:
             errors.append(f"{name}: kustomize build に失敗\n{built.stderr.strip()}")
             continue
         if conform(built.stdout):
             errors.append(f"{name}: kubeconform に失敗")
-        apps.setdefault(name.parts[1] if len(name.parts) > 1 else "", []).extend(load(built.stdout))
+        output = load(built.stdout)
+        lost = resource_ids(d for p in refs if p.is_file() for d in read_docs(p)) - resource_ids(output)
+        errors += [f"{name}: resources の {kind}/{resource} が build の出力に無い" for kind, resource in lost]
+        apps.setdefault(name.parts[1] if len(name.parts) > 1 else "", []).extend(output)
     return apps, errors
 
 

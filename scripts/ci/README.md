@@ -19,9 +19,11 @@ workflow ファイル自体は PR 側の内容で動くので、`.github/` の�
 ## 確かめる内容
 
 - `apps/`（`.yaml`、`.yml`、`.json`）と `*.enc.yaml`、`*.enc.yml` の Secret が SOPS で暗号化されている
-- `apps/` の YAML があるディレクトリに `kustomization.yaml` がある。Flux の Kustomization は `apps/` ではなく
+- `apps/` の YAML か JSON があるディレクトリに `kustomization.yaml` がある。Flux の Kustomization は `apps/` ではなく
   `clusters/pi/` に置く
-- そのディレクトリの YAML（`.yaml`、`.yml`）は、すべて同じ場所の `kustomization.yaml` が参照している
+- そのディレクトリの YAML と JSON（`.yaml`、`.yml`、`.json`。大文字の拡張子と、名前が拡張子だけのファイルも含む）は、
+  すべて同じ場所の `kustomization.yaml` の `resources` にあり、中のリソースが build の出力にも出る。
+  `patches` や `configMapGenerator` などからの参照は数えない。パッチは `kustomization.yaml` の中に直接書く
 - リポジトリに `.sourceignore` が無い
 - kustomization がファイルやディレクトリを指す欄は、すべてリポジトリの中の実在するパス（リモートの参照は無い）。
   `generators`、`transformers`、`validators` は使えない。kustomization では、YAML のマージキーと明示タグ、
