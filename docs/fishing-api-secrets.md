@@ -459,7 +459,9 @@ exit
 まだ誰も fishing-api を使っていないときに限る。オーナーが行う。`kubectl` は Pi で実行する。
 
 1. `clusters/pi/README.md` の「止める」の手順で、3件を suspend する。
-2. Secret の PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。残しておくなら、3 は要らない。
+2. Secret の PR を revert する。あとから Secret を変えた PR（`GOOGLE_MAPS_API_KEY` を足した PR など）があれば、
+   新しいものから順に revert し、最初の追加の PR を最後にする。先に最初の追加の PR を revert すると衝突する。
+   段1は `prune: false` なので、クラスタの Secret は残る。残しておくなら、3 は要らない。
 3. Secret を消す場合は、先に Deployment を 0 にして、Pod が無くなってから消す。
 
    ```bash
@@ -471,9 +473,10 @@ exit
    kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret
    ```
 
-もう一度入れるときは、次の順で行う。Secret の PR が main に入るまで、suspend は外さない。
+もう一度入れるときは、次の順で行う。1 の PR がすべて main に入るまで、suspend は外さない。
 
-1. Secret の PR をもう一度 main に入れる。
+1. Secret の PR をもう一度 main に入れる。上の手順 2 で `GOOGLE_MAPS_API_KEY` を足した PR なども revert した場合は、
+   最初の追加、そのあとの PR の順（古いものから順）に、一緒に入れ直す。
 2. 上の手順 3 で Secret を消した場合は、suspend を外す前に、空の Secret を作る。Flux の Role は Secret を新しく作れない。
 
    ```bash
@@ -481,7 +484,7 @@ exit
    kubectl -n fishing create secret generic fishing-api-migrate-secret
    ```
 
-3. Flux が 1 のコミットを取り込んでから、`clusters/pi/README.md` の「段1（Secret）」から順に suspend を外す。
+3. Flux が 1 の最後のコミットを取り込んでから、`clusters/pi/README.md` の「段1（Secret）」から順に suspend を外す。
    Deployment の数は、段3で Flux が定義の `replicas: 1` に戻す。
 
 ### 適用したあとに `GOOGLE_MAPS_API_KEY` を足した PR を戻す
