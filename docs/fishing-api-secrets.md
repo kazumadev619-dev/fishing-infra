@@ -399,7 +399,7 @@ exit
    bash --norc
    ```
 
-   起動した bash で手順 0 を行い、関数を読み込む。D の最後の `exit` まで、同じ bash で行う。
+   起動した bash で手順 0 を行い、関数を読み込む。4 の最後の `exit` まで、同じ bash で行う。
    続けて、新しいブランチを作ってキーを足す。
 
    ```bash
@@ -422,7 +422,19 @@ exit
    - `INTERNAL_TOKEN_SECRET OK`
    - 変わったのは `apps/fishing-api/secrets/secret.enc.yaml` と `apps/fishing-api/app/deployment.yaml` の2ファイルだけ
 
-4. D を、ブランチ名とコミットの文面を替えて行う。
+4. コミットして、PR を作る（D のコマンドは #17 用なので使わない）。
+
+   ```bash
+   find apps/fishing-api -type f \( -name '*.enc.yaml.tmp' -o -name '*.yaml.bak' \) -delete
+   git add apps/fishing-api
+   git commit -m '🔒️ feat: fishing-api の Secret に GOOGLE_MAPS_API_KEY を足す'
+   git push -u origin feat/fishing-api-google-maps-key
+   gh pr create --draft --fill
+   exit
+   ```
+
+   最後の `exit` で bash を終える。PR で `verify` の CI が成功することを確かめる。
+
 5. キーを足した PR が main に入ってから、イメージを上げる PR をマージする。段1〜3を適用したあとなら、マージの前に
    `kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io` で、段1〜3がキーを足したコミットで Ready になったことも確かめる。
 
@@ -434,13 +446,43 @@ exit
 |---|---|
 | 途中で止めて `*.enc.yaml.tmp` か `*.yaml.bak` が残った | `find apps/fishing-api apps/fishing-app/secrets -type f \( -name '*.enc.yaml.tmp' -o -name '*.yaml.bak' \) -delete`。そのあと、下の行に進む |
 | コミットの前（暗号化ファイルが main にあるとき） | `git restore -SW apps/fishing-api` だけ。`git add` の前でもあとでも戻る。`rm` はしない |
-| コミットの前（最初の追加のとき） | `git restore -SW apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
+| コミットの前（最初の追加のとき） | `git restore -SW apps/fishing-api && rm -f apps/fishing-api/secrets/secret.enc.yaml apps/fishing-api/secrets/migrate-secret.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
 | コミットしたが push の前 | `git switch main` のあと `git branch -D <ブランチ名>` |
 | push したが未マージ | PR を閉じる。`git switch main` のあと `git branch -D <ブランチ名>` で手元のブランチを、`git push origin --delete <ブランチ名>` でリモートのブランチを消す。push した暗号文は public に残りうる |
 | マージしたが段1は未適用 | PR を revert する |
 | 適用したあと（値を直した PR を戻す） | `clusters/pi/README.md` の「止める」の手順で3件を suspend してから、PR を revert する。Flux が revert のコミットを取り込んだら、同じ README の「手順」のとおり、段1から順に suspend を外す |
-| 適用したあと（最初の追加を取り下げる） | 同じく3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー）。Secret の PR がもう一度 main に入るまで、suspend は外さない |
-| 適用したあと（`GOOGLE_MAPS_API_KEY` を足した PR を戻す） | 下の節の順で行う。suspend はしない |
+| 適用したあと（最初の追加を取り下げる） | 下の「適用したあとに最初の追加を取り下げる」の順で行う |
+| 適用したあと（`GOOGLE_MAPS_API_KEY` を足した PR を戻す） | 下の「適用したあとに `GOOGLE_MAPS_API_KEY` を足した PR を戻す」の順で行う。suspend はしない |
+
+### 適用したあとに最初の追加を取り下げる
+
+まだ誰も fishing-api を使っていないときに限る。オーナーが行う。`kubectl` は Pi で実行する。
+
+1. `clusters/pi/README.md` の「止める」の手順で、3件を suspend する。
+2. Secret の PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。残しておくなら、3 は要らない。
+3. Secret を消す場合は、先に Deployment を 0 にして、Pod が無くなってから消す。
+
+   ```bash
+   kubectl -n fishing scale deploy/fishing-api --replicas=0
+   kubectl -n fishing get pods -l app.kubernetes.io/name=fishing-api   # Pod が無くなるまで待つ
+   ```
+
+   ```bash
+   kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret
+   ```
+
+もう一度入れるときは、次の順で行う。Secret の PR が main に入るまで、suspend は外さない。
+
+1. Secret の PR をもう一度 main に入れる。
+2. 上の手順 3 で Secret を消した場合は、suspend を外す前に、空の Secret を作る。Flux の Role は Secret を新しく作れない。
+
+   ```bash
+   kubectl -n fishing create secret generic fishing-api-secret
+   kubectl -n fishing create secret generic fishing-api-migrate-secret
+   ```
+
+3. Flux が 1 のコミットを取り込んでから、`clusters/pi/README.md` の「段1（Secret）」から順に suspend を外す。
+   Deployment の数は、段3で Flux が定義の `replicas: 1` に戻す。
 
 ### 適用したあとに `GOOGLE_MAPS_API_KEY` を足した PR を戻す
 
