@@ -91,7 +91,7 @@ CLI の場合は 1 つずつ `gh secret delete <名前> --env production -R kazu
 ## 2. Pi の `ci-deployer` を消す【承認】
 
 対象: `fishing` の `ci-deployer-token`（Secret）、ServiceAccount `ci-deployer`、Role `ci-deployer`、RoleBinding `ci-deployer`
-（定義は [`manifests/rbac/`](../manifests/rbac/)。この 4 ファイルがすべて）。Secret を消すとトークンが失効する。
+（定義は `manifests/rbac/`（手順 7 の PR で消すので、リンクにしない）。この 4 ファイルがすべて）。Secret を消すとトークンが失効する。
 `scripts/make-kubeconfig.sh` は、手順 7 の PR で消す。
 
 `kubectl delete -f manifests/rbac/` は使わない。名前を指定する。Flux は `ci-deployer` を管理していない（`flux-system` の ServiceAccount とは別）。
@@ -175,7 +175,7 @@ CI 鍵の秘密鍵が漏れた可能性が少しでもあるなら、CI 鍵で�
 
 | 暗号文 | 入っているもの（キーの名前まで。値は書かない） | 入れ替え |
 |---|---|---|
-| `manifests/cloudflared/secret.enc.yaml` | cloudflared のトンネルの資格情報（キーは `credentials.json`） | Cloudflare の API `PATCH /accounts/{account_id}/cfd_tunnel/{tunnel_id}` の `tunnel_secret`（locally-managed tunnel を動かすためのパスワード。32 バイト以上を base64 で）を新しい値にし、`credentials.json` の `TunnelSecret` を同じ値にして暗号文を更新し、Pi に適用して cloudflared を再起動する。漏れたときは、つながっている接続も切る: `cloudflared tunnel cleanup <トンネル名>`（`cloudflared tunnel login` で作る `cert.pem` が要る。API のトークンだけで済ませるなら、API の `DELETE /accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections`、またはダッシュボードのトークンの再生成で「既存の接続も切る」を選ぶ）。Pi に新しい資格情報を適用して再起動した**あとに**打つと、新しい接続も一度切れる（新しい資格情報で自動で再接続する）。出典: [Cloudflare API: Edit a Cloudflare Tunnel](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/edit/)。アカウント ID とトンネル ID は、この文書には書かない |
+| `manifests/cloudflared/secret.enc.yaml` | cloudflared のトンネルの資格情報（キーは `credentials.json`） | Cloudflare の API `PATCH /accounts/{account_id}/cfd_tunnel/{tunnel_id}` の `tunnel_secret`（locally-managed tunnel を動かすためのパスワード。32 バイト以上を base64 で）を新しい値にし、`credentials.json` の `TunnelSecret` を同じ値にして暗号文を更新し、Pi に適用して cloudflared を再起動する。漏れたときは、つながっている接続も切る: `cloudflared tunnel cleanup <トンネル名>`（環境によっては `cloudflared tunnel login` で作る `cert.pem` が要りうる。公式で確認すること。API のトークンだけで済ませるなら、API の `DELETE /accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections`）。ダッシュボードの「Rotate token」と「Also disconnect existing replicas」は、remotely-managed tunnel の操作で、この Secret（`credentials.json` を使う locally-managed tunnel）の手順ではない。API の `PATCH` とは別のものとして扱う。Pi に新しい資格情報を適用して再起動した**あとに**打つと、新しい接続も一度切れる（新しい資格情報で自動で再接続する）。出典: [Edit a Cloudflare Tunnel（PATCH）](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/edit/)、[Delete connections（DELETE）](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/subresources/connections/methods/delete/)、[Tunnel useful commands（`cleanup`）](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/tunnel-useful-commands/)。アカウント ID とトンネル ID は、この文書には書かない |
 | `manifests/monitoring/secret.enc.yaml` | 監視のトークン（キーは `token`。同じ暗号文の `prometheus-username`、`loki-username`、`otlp-username` は利用者の識別子で、作り直す対象ではない） | 発行元でトークンを作り直して `token` を更新し、Pi に適用して、受け取る側（Alloy）が新しいトークンを読むように再起動する |
 | FishingConditionsApp の `k8s/secret.enc.yaml` | アプリの値（`DATABASE_URL`、`DATABASE_URL_RW_DIRECT`、`DATABASE_URL_DIRECT`、`AUTH_SECRET`、`AUTH_GOOGLE_ID`、`AUTH_GOOGLE_SECRET`、`OPENWEATHERMAP_API_KEY`、`GOOGLE_MAPS_API_KEY`、`RESEND_API_KEY`、`EMAIL_FROM`） | DB の接続情報、認証の秘密、各 API のキーを、発行元でそれぞれ作り直す |
 
@@ -263,7 +263,7 @@ kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared -o jsonpath
 成功の見分け方:
 
 - `rollout status` が成功する。
-- トンネルが張れた: `kubectl -n cloudflared logs deploy/cloudflared --tail=50` に、接続の登録が出る（`Registered tunnel connection`。文言は版で変わりうる）。エラーが繰り返し出ていないこと。
+- トンネルが張れた: `kubectl -n cloudflared logs deploy/cloudflared | grep -c 'Registered tunnel connection'` が 1 以上（件数だけを貼る。ログは、トンネル ID・コネクタ ID・IP が出うるので、そのまま貼らない。文言は版で変わりうる）。
 - 公開サイトが届く: `curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz` が `200`。
 - 設定に経路が残っていない: 上の `grep -c` が `0`。**この時点では curl で経路の有無は確かめられない**（Access のアプリが残っているので、経路の有無にかかわらずログイン画面への転送になる）。curl は 5-2 のあとで確かめる。
 - 動いている版が固定した版と同じ: 1 つ目の出力が `deployment.yaml` の `image` と同じ（`:2026.12.0@sha256:…`）で、2 つ目の `imageID` の `sha256:` 以降が、その digest と同じ。`latest` が出たら適用が漏れている。
@@ -271,12 +271,13 @@ kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared -o jsonpath
 - Grafana の `fishing-tunnel-down` が Normal のまま。`deployment.yaml` に `strategy` の指定は無いが、既定の RollingUpdate（`replicas: 1`）では、実効の `maxUnavailable` は 0（25% の切り捨て）で `maxSurge` は 1 になる。古い Pod は新しい Pod が Ready になるまで残る（イメージの取得も古い Pod が動いている間に行う）。
   通常の更新では鳴らない。**鳴ったら異常として扱う**（正常な揺れではない）。イメージの取得の時間は `rollout status` の待ちに効くだけ。
   **ただし `deployment.yaml` に `readinessProbe` は無い**（`livenessProbe` だけ）。コンテナが Running になれば Ready 扱いになり、古い Pod が先に終わる。
-  イメージの取得の失敗や、起動直後のエラーなら、古い Pod が残って `rollout status` が終わらない（`--timeout=180s` で失敗する）。その時点で戻し方に進む。
+  古い Pod が残って `rollout status` が終わらない（`--timeout=180s` で失敗する）と言えるのは、イメージの取得の失敗と、コンテナを作れないときだけ。その時点で戻し方に進む。
+  **起動してすぐ落ちる場合は、`readinessProbe` が無いので、古い Pod がもう消えていて、サイトが落ちる。**
   一方、Running になったあとにトンネルが張れない（設定や資格情報の誤り）場合は、`rollout status` が成功しても、古い Pod が終わって `fishing-tunnel-down` が鳴りうる。
   このため、`rollout status` が成功しても、次の「トンネルが張れたこと」を確かめるまで完了にしない。
 
-戻し方: `manifests/cloudflared/configmap.yaml` だけを、この変更の前の内容に戻して（`git checkout <変更前のコミット> -- manifests/cloudflared/configmap.yaml` など）適用し、`rollout restart` する（`rollout undo` は ConfigMap を戻さない）。LAN の SSH は開いたままにしておく。
-**PR 全体の revert はしない**: この PR は手順 7 の変更（`manifests/rbac/`、`scripts/make-kubeconfig.sh` の削除など）も含むので、全体を revert すると、2 で Pi から消した `ci-deployer` の定義まで戻ってしまう。
+戻し方: `manifests/cloudflared/configmap.yaml` だけを、この変更の前の内容に戻して（`git show <変更前のコミット>:manifests/cloudflared/configmap.yaml | kubectl apply -f -`。Pi の作業ツリーを汚さない）、`rollout restart` する（`rollout undo` は ConfigMap を戻さない）。LAN の SSH は開いたままにしておく。
+**PR 全体の revert はしない**: この PR は手順 7 の変更（`manifests/rbac/`、`scripts/make-kubeconfig.sh` の削除など）も含むので、全体を revert すると、git 上で `manifests/rbac/` などの定義が戻る。Pi に `ci-deployer` が入るのは `bootstrap.sh` を流したときなので、すぐには Pi に影響しないが、2 で消した `ci-deployer` の定義が main に戻る。
 **イメージは「元の版」には戻らない**: 元の `latest` は再起動のたびに最新版を取り直す形で、控えた digest を指していない。
 版が原因で起動しないときは、控えた digest で一時的に指定する（ファイルは書き換えない。作業ツリーを汚さない）:
 `kubectl -n cloudflared set image deploy/cloudflared cloudflared=cloudflare/cloudflared@sha256:<控えた digest>`
