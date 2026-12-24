@@ -79,7 +79,7 @@ spec:
                 for (const [name, check] of Object.entries(checks)) {
                   let why = 'not run';
                   for (let n = 1; n <= ATTEMPTS && why; n++) {
-                    try { why = await check(); } catch (e) { why = String(e.cause?.code ?? e.code ?? e.name); }
+                    try { why = await check(); } catch (e) { why = String(e.cause?.code ?? e.name); }
                     console.log(`${why ? 'NG' : 'OK'}: ${name} (${n}/${ATTEMPTS})${why ? ' ' + why : ''}`);
                     if (why && n < ATTEMPTS) await new Promise((r) => setTimeout(r, GAP));
                   }
