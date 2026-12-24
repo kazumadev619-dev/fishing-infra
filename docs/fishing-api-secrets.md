@@ -95,7 +95,7 @@ bash でないときも同じく何も定義しない。`NG` が出たら、手�
 
 ```bash
 if [ -z "${BASH_VERSION:-}" ]; then
-  echo 'NG: bash でない。bash を起動して、手順 0 を読み込み直す。何も定義していない' >&2
+  echo 'NG: bash でない。bash --norc を起動して、手順 0 を読み込み直す。何も定義していない' >&2
 else
   set +x +H
   set +o history
@@ -123,11 +123,19 @@ else
         { echo 'NG: .sops.yaml の先頭のルールが apps/ 用でない' >&2; return 1; }
     }
 
-    seal() {
-      mkdir -p "$(dirname "$1")"
-      sops encrypt --filename-override "$1" --input-type json --output-type yaml /dev/stdin > "$1.tmp" \
-        && mv "$1.tmp" "$1" || { rm -f "$1.tmp"; return 1; }
-    }
+    # サブシェルにして、trap を呼び出し元に残さない
+    seal() (
+      tmp="$1.tmp"
+      trap 'rm -f "$tmp"' EXIT
+      trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+      mkdir -p "$(dirname "$1")" || exit 1
+      sops encrypt --filename-override "$1" --input-type json --output-type yaml /dev/stdin > "$tmp" ||
+        { echo "NG: $1 を暗号化できない。置き換えていない" >&2; exit 1; }
+      # ruby のエラー文には値が入りうるので捨てる
+      out=$(check_enc "$tmp" 2>/dev/null) ||
+        { printf '%s\n' "$out" "NG: $1 の暗号化の結果が正しくない。置き換えていない" >&2; exit 1; }
+      mv "$tmp" "$1"
+    )
 
     get() {
       sops -d --output-type json "$1" |
@@ -188,7 +196,8 @@ else
       INTERNAL=$(get "$APP" INTERNAL_TOKEN_SECRET)
       OW=$(get "$APP" OPENWEATHERMAP_API_KEY)
       GM=$(get "$APP" GOOGLE_MAPS_API_KEY)
-      [ "$(printf '%s' "$INTERNAL" | wc -c)" -ge 32 ] || { echo 'NG: INTERNAL_TOKEN_SECRET が 32 バイト未満か無い' >&2; exit 1; }
+      [ "$(printf '%s' "$INTERNAL" | wc -c)" -ge 32 ] && [[ $INTERNAL == *[![:space:]]* ]] ||
+        { echo 'NG: INTERNAL_TOKEN_SECRET が 32 バイト未満か、無いか、空白だけ' >&2; exit 1; }
       [[ $OW == *[![:space:]]* ]] || { echo 'NG: OPENWEATHERMAP_API_KEY が無いか空白だけ' >&2; exit 1; }
       [[ $GM == *[![:space:]]* ]] || { echo 'NG: GOOGLE_MAPS_API_KEY が無いか空白だけ' >&2; exit 1; }
       ask DATABASE_URL; check_url DATABASE_URL pooled
@@ -243,7 +252,7 @@ else
           bad << "キーが無い" if vals.empty?
           bad << "暗号化されていないキー: #{plain.join(" ")}" unless plain.empty?
           bad << "受取人が .sops.yaml の先頭のルールと違う" unless got == want
-          bad << "mac か lastmodified が無い" unless s["mac"] && s["lastmodified"]
+          bad << "mac か lastmodified が無い" unless s["mac"].to_s.start_with?("ENC[AES256_GCM,") && s["lastmodified"]
           ok &&= bad.empty?
           puts bad.empty? ? "  OK" : "  NG: #{bad.join(" / ")}"
         end
@@ -384,7 +393,14 @@ exit
    grep -cE '^ +GOOGLE_MAPS_API_KEY:' apps/fishing-api/secrets/secret.enc.yaml
    ```
 
-2. 手順 0 で関数を読み込み、同じ bash で、新しいブランチを作ってキーを足す。
+2. 次の1行だけを先に実行して、bash を起動する（Mac の端末の初めのシェルは zsh）。
+
+   ```sh
+   bash --norc
+   ```
+
+   起動した bash で手順 0 を行い、関数を読み込む。D の最後の `exit` まで、同じ bash で行う。
+   続けて、新しいブランチを作ってキーを足す。
 
    ```bash
    git switch -c feat/fishing-api-google-maps-key
@@ -412,14 +428,47 @@ exit
 
 ## 戻し方
 
+コマンドは、fishing-infra の clone のルートで実行する。
+
 | 状態 | 戻し方 |
 |---|---|
-| コミットの前（暗号化ファイルが main にあるとき） | `git restore apps/fishing-api` だけ。`rm` はしない |
-| コミットの前（最初の追加のとき） | `git restore apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
-| push したが未マージ | PR を閉じてブランチを消す。push した暗号文は public に残りうる |
+| 途中で止めて `*.enc.yaml.tmp` か `*.yaml.bak` が残った | `find apps/fishing-api apps/fishing-app/secrets -type f \( -name '*.enc.yaml.tmp' -o -name '*.yaml.bak' \) -delete`。そのあと、下の行に進む |
+| コミットの前（暗号化ファイルが main にあるとき） | `git restore -SW apps/fishing-api` だけ。`git add` の前でもあとでも戻る。`rm` はしない |
+| コミットの前（最初の追加のとき） | `git restore -SW apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
+| コミットしたが push の前 | `git switch main` のあと `git branch -D <ブランチ名>` |
+| push したが未マージ | PR を閉じる。`git switch main` のあと `git branch -D <ブランチ名>` で手元のブランチを、`git push origin --delete <ブランチ名>` でリモートのブランチを消す。push した暗号文は public に残りうる |
 | マージしたが段1は未適用 | PR を revert する |
-| 適用したあと | #25 の手順で3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。最初の追加を取り下げて消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー） |
-| 適用したあとに、`GOOGLE_MAPS_API_KEY` を足した PR を戻す | Fishing-api#108 を含むイメージが動いていれば、suspend せずに、先にイメージを #108 より前に戻す。その Pod が Ready になってから、上の行の手順で revert する。キーの PR だけを revert すると、新しい Pod が起動しない |
+| 適用したあと（値を直した PR を戻す） | `clusters/pi/README.md` の「止める」の手順で3件を suspend してから、PR を revert する。Flux が revert のコミットを取り込んだら、同じ README の「手順」のとおり、段1から順に suspend を外す |
+| 適用したあと（最初の追加を取り下げる） | 同じく3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー）。Secret の PR がもう一度 main に入るまで、suspend は外さない |
+| 適用したあと（`GOOGLE_MAPS_API_KEY` を足した PR を戻す） | 下の節の順で行う。suspend はしない |
+
+### 適用したあとに `GOOGLE_MAPS_API_KEY` を足した PR を戻す
+
+Fishing-api#108 を含むイメージが動いている間にこの PR だけを revert すると、新しい Pod が起動しない。先にイメージを戻す。
+3件とも suspend しない。止めると、イメージも Secret も戻らない。#108 より前のイメージはこのキーが無くても起動するので、
+Secret が先に変わってもよい。3件のどれかが suspend 中なら、始める前に `clusters/pi/README.md` の「手順」のとおり、段1から順に外す。
+
+1. `db-migrate/` と `app/` の `images` を、#108 より前の同じタグと digest に戻す PR を作り、マージする。
+   #108 を含むイメージが一度も main に入っていなければ、3 に進む。
+2. Pi で、3件とも 1 のコミットで `Ready` が `True` になり、Pod が入れ替わったことを確かめる。確かめるまで 3 に進まない。
+
+   ```bash
+   kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io
+   kubectl -n fishing rollout status deploy/fishing-api
+   kubectl -n fishing get deploy fishing-api -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+   ```
+
+3. キーを足した PR を revert する PR を作り、マージする。Flux が段1で Secret を、段3で Pod を入れ替える。
+4. Pi で、3件とも 3 のコミットで `Ready` が `True` になったことと、クラスタの Secret からキーが消えたことを確かめる
+   （キー名だけを出す）。`GOOGLE_MAPS_API_KEY` が出ず、残りの5つが出れば終わり。
+
+   ```bash
+   kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io
+   kubectl -n fishing rollout status deploy/fishing-api
+   kubectl -n fishing get secret fishing-api-secret -o go-template='{{range $k,$v := .data}}{{$k}}{{"\n"}}{{end}}'
+   ```
+
+5. キーをもう一度足した PR が main に入るまで、#108 を含むイメージに上げる PR をマージしない。
 
 平文の値か age の秘密鍵が漏れた場合は、revert では戻らない。Neon のパスワード、OpenWeather と Google Maps のキー、
 乱数の鍵を作り直す。
