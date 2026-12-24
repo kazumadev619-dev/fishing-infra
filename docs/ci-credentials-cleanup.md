@@ -44,7 +44,7 @@ GitHub と Cloudflare の画面の操作もオーナーが行う。値は読ま�
 | 2 | Pi の `ci-deployer` を消す | `manifests/rbac/` から作り直せる（トークンは別の値になる） |
 | 3 | Cloudflare の service token を失効 | 戻せない（新しい token を作る） |
 | 4 | SOPS の recipients から CI 鍵を外す PR | git の revert |
-| 5 | トンネルの経路、Access のアプリ、DNS | 経路は revert と Pi での適用。Access のアプリは作り直し |
+| 5 | トンネルの経路、Access のアプリ、DNS | 経路は `configmap.yaml` だけを戻して Pi で適用。Access のアプリは作り直し |
 | 6 | 写しの確認 | — |
 | 7 | `bootstrap.sh`、README を直す PR（4 は別。実施日に同じ PR か別の PR で） | git の revert |
 | 8 | #1 を閉じる | issue を開け直す |
@@ -160,12 +160,12 @@ PR で行う。**手順 7 の PR には含めない**: `.sops.yaml` だけ直す
 # Mac。リポジトリのルートで。2 ファイルだけ
 sops updatekeys -y manifests/cloudflared/secret.enc.yaml
 sops updatekeys -y manifests/monitoring/secret.enc.yaml
-git diff --stat       # 変わったファイルが .sops.yaml と、上の 2 ファイルだけ
+git diff --stat       # 変わったファイルが .sops.yaml、README.md と、上の 2 ファイルだけ
 ```
 
 成功の見分け方:
 
-- `git diff --stat` に出るのが `.sops.yaml` と 2 つの暗号文だけ（暗号文の中身は開かない）。
+- `git diff --stat` に出るのが `.sops.yaml`、`README.md` と 2 つの暗号文だけ（暗号文の中身は開かない）。
 - `python3 -m unittest discover -s scripts/ci` が通る（`test_recipients_match_sops_yaml` が、すべての暗号文の受取人を `.sops.yaml` と突き合わせる）。
 - PR の `verify` と `test` が緑。
 - Pi に再適用は要らない（復号した値は変わらない）。
@@ -175,8 +175,8 @@ CI 鍵の秘密鍵が漏れた可能性が少しでもあるなら、CI 鍵で�
 
 | 暗号文 | 入っているもの（キーの名前まで。値は書かない） | 入れ替え |
 |---|---|---|
-| `manifests/cloudflared/secret.enc.yaml` | cloudflared のトンネルの資格情報（キーは `credentials.json`） | Cloudflare の API `PATCH /accounts/{account_id}/cfd_tunnel/{tunnel_id}` の `tunnel_secret`（locally-managed tunnel を動かすためのパスワード。32 バイト以上を base64 で）を新しい値にし、`credentials.json` の `TunnelSecret` を同じ値にして暗号文を更新し、Pi に適用して cloudflared を再起動する。漏れたときは、つながっている接続も `cloudflared tunnel cleanup <トンネル名>` で切る。出典: [Cloudflare API: Edit a Cloudflare Tunnel](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/edit/)。アカウント ID とトンネル ID は、この文書には書かない |
-| `manifests/monitoring/secret.enc.yaml` | 監視のトークン | 発行元でトークンを作り直し、暗号文を更新する |
+| `manifests/cloudflared/secret.enc.yaml` | cloudflared のトンネルの資格情報（キーは `credentials.json`） | Cloudflare の API `PATCH /accounts/{account_id}/cfd_tunnel/{tunnel_id}` の `tunnel_secret`（locally-managed tunnel を動かすためのパスワード。32 バイト以上を base64 で）を新しい値にし、`credentials.json` の `TunnelSecret` を同じ値にして暗号文を更新し、Pi に適用して cloudflared を再起動する。漏れたときは、つながっている接続も切る: `cloudflared tunnel cleanup <トンネル名>`（`cloudflared tunnel login` で作る `cert.pem` が要る。API のトークンだけで済ませるなら、API の `DELETE /accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections`、またはダッシュボードのトークンの再生成で「既存の接続も切る」を選ぶ）。Pi に新しい資格情報を適用して再起動した**あとに**打つと、新しい接続も一度切れる（新しい資格情報で自動で再接続する）。出典: [Cloudflare API: Edit a Cloudflare Tunnel](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/edit/)。アカウント ID とトンネル ID は、この文書には書かない |
+| `manifests/monitoring/secret.enc.yaml` | 監視のトークン（キーは `token`。同じ暗号文の `prometheus-username`、`loki-username`、`otlp-username` は利用者の識別子で、作り直す対象ではない） | 発行元でトークンを作り直して `token` を更新し、Pi に適用して、受け取る側（Alloy）が新しいトークンを読むように再起動する |
 | FishingConditionsApp の `k8s/secret.enc.yaml` | アプリの値（`DATABASE_URL`、`DATABASE_URL_RW_DIRECT`、`DATABASE_URL_DIRECT`、`AUTH_SECRET`、`AUTH_GOOGLE_ID`、`AUTH_GOOGLE_SECRET`、`OPENWEATHERMAP_API_KEY`、`GOOGLE_MAPS_API_KEY`、`RESEND_API_KEY`、`EMAIL_FROM`） | DB の接続情報、認証の秘密、各 API のキーを、発行元でそれぞれ作り直す |
 
 3 つ目は fishing-infra の `.sops.yaml` ではなく FishingConditionsApp 側の `.sops.yaml` が受取人を決めている。受取人は 3 つ（開発者鍵・CI 鍵・recovery 鍵）で、CI 鍵が入っている。
@@ -185,11 +185,19 @@ CI 鍵の秘密鍵が漏れた可能性が少しでもあるなら、CI 鍵で�
 
 **新しい値を入れる先**（入れ替えた値を、使われている側の暗号文にも反映しないとアプリが落ちる。暗号文の更新は復号を伴うので、オーナーが Mac で行う）:
 
-| 入れ替えた値 | 反映する暗号文（キー名まで） |
+| 入れ替えた値（FishingConditionsApp の暗号文のキー） | 反映する暗号文（キー名まで） |
 |---|---|
-| fishing-app の値（上の表の 3 つ目。`EMAIL_FROM` は秘密ではなく、作り直す対象でもない） | `apps/fishing-app/secrets/secret.enc.yaml`（同じキー名と、`INTERNAL_TOKEN_SECRET`） |
-| DB の接続情報（`DATABASE_URL`、`DATABASE_URL_DIRECT`） | 上に加えて `apps/fishing-api/secrets/secret.enc.yaml` と `apps/fishing-api/secrets/migrate-secret.enc.yaml`。DB の資格情報は fishing-api と共有なので、fishing-api も影響を受ける |
+| `DATABASE_URL`、`DATABASE_URL_RW_DIRECT`、`DATABASE_URL_DIRECT`、`AUTH_SECRET`、`AUTH_GOOGLE_ID`、`AUTH_GOOGLE_SECRET`、`OPENWEATHERMAP_API_KEY`、`GOOGLE_MAPS_API_KEY`、`RESEND_API_KEY`（`EMAIL_FROM` は秘密ではなく、作り直す対象でもない） | `apps/fishing-app/secrets/secret.enc.yaml`（同じキー名） |
+| `DATABASE_URL` | 上に加えて `apps/fishing-api/secrets/secret.enc.yaml` の `DATABASE_URL`。DB の資格情報は fishing-api と共有なので、fishing-api も影響を受ける |
+| `DATABASE_URL_DIRECT` | 上に加えて `apps/fishing-api/secrets/migrate-secret.enc.yaml` の `DATABASE_URL_DIRECT` |
+| `OPENWEATHERMAP_API_KEY` | 上に加えて `apps/fishing-api/secrets/secret.enc.yaml` の **`OPENWEATHER_API_KEY`**（同じ値だが、**キー名が違う**） |
 | cloudflared のトンネルの資格情報、監視のトークン | 上の表の 1 つ目と 2 つ目（それぞれの暗号文そのもの） |
+
+`apps/` の暗号文を更新したら、`fishing-infra/secret-lastmodified` の注釈を、暗号文の `sops.lastmodified` にそろえる（`verify` が一致を確かめる。`apps/fishing-app/README.md`、`apps/fishing-api/README.md`）。
+
+**`INTERNAL_TOKEN_SECRET` は、この一覧の対象ではない**。`apps/` の暗号文だけにあり（`apps/fishing-app/secrets/secret.enc.yaml` と `apps/fishing-api/secrets/secret.enc.yaml`）、FishingConditionsApp の暗号文には無く、`apps/` の受取人に CI 鍵は入っていないので、CI 鍵の漏れでは入れ替えない。
+別の理由で入れ替えるときは、**両方の暗号文を同じ値にそろえる**。片方だけ変えると、fishing-app と fishing-api の内部認証が壊れる。
+
 **過去の暗号文の扱いは、オーナーが別に決める**（#12 の 7 の表のとおり）。この文書では決めない。
 
 戻し方: PR の revert。ただし CI 鍵の秘密鍵が GitHub から消えている（1）ので、戻す理由は無い。
@@ -246,7 +254,7 @@ kubectl -n cloudflared rollout restart deploy/cloudflared
 
 ```bash
 kubectl -n cloudflared rollout status deploy/cloudflared --timeout=180s
-kubectl -n cloudflared get configmap cloudflared-config -o yaml | grep -c 'kubernetes.default'   # 0
+kubectl -n cloudflared get configmap cloudflared-config -o yaml | grep -c 'kubernetes.default'   # 0（0 件のときも、終了コードは 1）
 # 動いている版が、固定した版と同じ（spec の image と、実際に動いている Pod の imageID の digest）
 kubectl -n cloudflared get deploy cloudflared -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared -o jsonpath='{.items[*].status.containerStatuses[0].imageID}{"\n"}'
@@ -255,13 +263,17 @@ kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared -o jsonpath
 成功の見分け方:
 
 - `rollout status` が成功する。
+- トンネルが張れた: `kubectl -n cloudflared logs deploy/cloudflared --tail=50` に、接続の登録が出る（`Registered tunnel connection`）。エラーが繰り返し出ていないこと。
 - 公開サイトが届く: `curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz` が `200`。
 - 設定に経路が残っていない: 上の `grep -c` が `0`。**この時点では curl で経路の有無は確かめられない**（Access のアプリが残っているので、経路の有無にかかわらずログイン画面への転送になる）。curl は 5-2 のあとで確かめる。
 - 動いている版が固定した版と同じ: 1 つ目の出力が `deployment.yaml` の `image` と同じ（`:2026.12.0@sha256:…`）で、2 つ目の `imageID` の `sha256:` 以降が、その digest と同じ。`latest` が出たら適用が漏れている。
-  `rollout status` の直後は、終了処理中（Terminating）の古い Pod の `imageID`（`latest` のもの）も出うる。古い Pod が消えてから見る。
-- Grafana の `fishing-tunnel-down` が Normal のまま。`deployment.yaml` は `maxUnavailable` が 0 の RollingUpdate なので、古い Pod は新しい Pod が Ready になるまで残る（イメージの取得も古い Pod が動いている間に行う）。
+  `rollout status` の直後は、終了処理中（Terminating）の古い Pod の `imageID`（`latest` のもの）も出うる。古い Pod が消えてから見る（`kubectl -n cloudflared get pod` で 1 つだけになったことを確かめる）。
+- Grafana の `fishing-tunnel-down` が Normal のまま。`deployment.yaml` に `strategy` の指定は無いが、既定の RollingUpdate（`replicas: 1`）では、実効の `maxUnavailable` は 0（25% の切り捨て）で `maxSurge` は 1 になる。古い Pod は新しい Pod が Ready になるまで残る（イメージの取得も古い Pod が動いている間に行う）。
   通常の更新では鳴らない。**鳴ったら異常として扱う**（正常な揺れではない）。イメージの取得の時間は `rollout status` の待ちに効くだけ。
-  新しい Pod が起動に失敗して Ready にならないときは、古い Pod が残るのでサイトは落ちず、アラートも鳴らない。その代わり `rollout status` が終わらない（`--timeout=180s` で失敗する）ので、その時点で戻し方に進む。
+  **ただし `deployment.yaml` に `readinessProbe` は無い**（`livenessProbe` だけ）。コンテナが Running になれば Ready 扱いになり、古い Pod が先に終わる。
+  イメージの取得の失敗や、起動直後のエラーなら、古い Pod が残って `rollout status` が終わらない（`--timeout=180s` で失敗する）。その時点で戻し方に進む。
+  一方、Running になったあとにトンネルが張れない（設定や資格情報の誤り）場合は、`rollout status` が成功しても、古い Pod が終わって `fishing-tunnel-down` が鳴りうる。
+  このため、`rollout status` が成功しても、次の「トンネルが張れたこと」を確かめるまで完了にしない。
 
 戻し方: `manifests/cloudflared/configmap.yaml` だけを、この変更の前の内容に戻して（`git checkout <変更前のコミット> -- manifests/cloudflared/configmap.yaml` など）適用し、`rollout restart` する（`rollout undo` は ConfigMap を戻さない）。LAN の SSH は開いたままにしておく。
 **PR 全体の revert はしない**: この PR は手順 7 の変更（`manifests/rbac/`、`scripts/make-kubeconfig.sh` の削除など）も含むので、全体を revert すると、2 で Pi から消した `ci-deployer` の定義まで戻ってしまう。
