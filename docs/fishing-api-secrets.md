@@ -53,8 +53,9 @@
 - 接続文字列は、Neon が出すものをそのまま貼る。手順 B がメモリ上で `sslmode=require` を `sslmode=verify-full` に直し、
   `channel_binding=require` を外す（Go の pgx がこの指定を受け付けるかは確かめていない）。手では直さない。
 - `sslaccept`（Prisma 用）が付いた文字列は使わない。手順 B が `NG` にする。
-- `fishing-api-secret` の6つはどれも必須。無いとき、空文字や空白だけのときは、fishing-api が起動しない
-  （`GOOGLE_MAPS_API_KEY` は [Fishing-api#108](https://github.com/kazumadev619-dev/Fishing-api/pull/108) を含むイメージから）。
+- `fishing-api-secret` の6つはどれも必須。無いとき、空文字や空白だけのときは、fishing-api が起動しない。
+  `OPENWEATHER_API_KEY` と `GOOGLE_MAPS_API_KEY` が必須になるのと、空白だけの値を未設定として扱うのは、
+  [Fishing-api#108](https://github.com/kazumadev619-dev/Fishing-api/pull/108) を含むイメージから。
 - `RESEND_API_KEY` は必須ではないので、今は入れない。
 
 `fishing-app-secret`（#16。Next）は、FishingConditionsApp の `k8s/secret.enc.yaml` を丸ごと受取人を替えて移す。
@@ -85,8 +86,8 @@ declare -F | wc -l
 rm /tmp/fishing-step0.sh
 ```
 
-`declare -F | wc -l` が `10`（定義された関数の数）なら成功。
-`10` でなければ先に進まず、`exit` して、新しい `bash --norc` で手順 0 からやり直す。
+`declare -F | wc -l` が `11`（定義された関数の数）なら成功。
+`11` でなければ先に進まず、`exit` して、新しい `bash --norc` で手順 0 からやり直す。
 
 ブロックの先頭は、値の変数（`DATABASE_URL` など）が親シェルで定義済みなら、名前だけ出して解除する（値は出さない）。
 解除できないとき（readonly）は `NG` を出し、**関数を 1 つも定義しない**。ブロック全体が 1 つの `if` になっている。
@@ -108,7 +109,7 @@ else
   done
   unset n
   if [ -n "$_bad" ]; then
-    unset -f need_rule seal get make_app_secret ask check_url make_api_secrets check_enc check_same_token wire_api_secrets
+    unset -f need_rule seal get make_app_secret ask check_url make_api_secrets add_maps_key check_enc check_same_token wire_api_secrets
     echo 'NG: ここで止める。何も定義していない。新しい bash（bash --norc）を起動して、手順 0 からやり直す' >&2
   else
     unset _bad
@@ -211,6 +212,17 @@ else
         metadata: {name: "fishing-api-migrate-secret", namespace: "fishing"},
         stringData: {DATABASE_URL_DIRECT: $db}}' | seal "$MIG"
       echo "OK: $API $MIG"
+    )
+
+    add_maps_key() (
+      set -euo pipefail
+      need_rule
+      GM=$(get "$APP" GOOGLE_MAPS_API_KEY)
+      [[ $GM == *[![:space:]]* ]] || { echo 'NG: GOOGLE_MAPS_API_KEY が無いか空白だけ' >&2; exit 1; }
+      json=$(sops -d --output-type json "$API")
+      json=$(printf '%s' "$json" | jq --rawfile gm <(printf '%s' "$GM") '.stringData.GOOGLE_MAPS_API_KEY = $gm')
+      printf '%s' "$json" | seal "$API"
+      echo "OK: $API"
     )
 
     check_enc() {
@@ -359,40 +371,55 @@ exit
 
 ## `GOOGLE_MAPS_API_KEY` を足すとき
 
-`secrets/secret.enc.yaml` を `GOOGLE_MAPS_API_KEY` なしで作ってある場合に行う。値は `OPENWEATHER_API_KEY` と同じく、
-`make_api_secrets` が `$APP` から写す。手では入力しない。
+`secrets/secret.enc.yaml` を `GOOGLE_MAPS_API_KEY` なしで作ってある場合に行う。`add_maps_key` が、値を `$APP` から写して
+このキーだけを足す。ほかの5つの値と `migrate-secret.enc.yaml` は変わらない。手では何も入力しない。
 
-**このキーが main に入るまで、Fishing-api#108 を含むイメージに上げる PR をマージしない。**
+**このキーを足した PR が main に入るまで、Fishing-api#108 を含むイメージに上げる PR をマージしない。**
+イメージを上げる PR（今は #34）は、`Update images` が #108 を含むタグに書き換えることがある。前に見たタグが #108 より前でも、マージしない。
 
-1. main を最新にして、キーが入っているかを名前だけで確かめる（復号しない）。`1` なら入っているので、2 と 3 は要らない。
+1. main を最新にして、キーが入っているかを名前だけで確かめる（復号しない）。`1` なら入っているので、2〜4 は要らない。
 
    ```bash
    git switch main && git pull
    grep -cE '^ +GOOGLE_MAPS_API_KEY:' apps/fishing-api/secrets/secret.enc.yaml
    ```
 
-2. 手順 0 で関数を読み込み、同じ bash で、新しいブランチに Secret を作り直す。接続文字列は B と同じく2回聞かれる。JWT の2つは新しい値になる。
+2. 手順 0 で関数を読み込み、同じ bash で、新しいブランチを作ってキーを足す。
 
    ```bash
    git switch -c feat/fishing-api-google-maps-key
-   make_api_secrets
-   wire_api_secrets
+   add_maps_key
    ```
 
-3. C の確認をする。`check_enc "$API"` のキー名に `GOOGLE_MAPS_API_KEY` があること。`secrets/kustomization.yaml` は
-   変わらないので、変わるのは残りの4ファイルになる。D は、ブランチ名とコミットの文面を替えて行う。
-4. キーを足した PR が main に入ってから、イメージを上げる PR をマージする。段1〜3を適用したあとなら、マージの前に
+   `OK:` が出たら 3 に進む。`NG` かエラーで止まったときは、ファイルは変わっていない。原因を直して `add_maps_key` を流し直す。
+
+3. 注釈をそろえて、確かめる。`add_maps_key` を流し直したときは、ここも流し直す。
+
+   ```bash
+   wire_api_secrets
+   check_enc "$API"
+   check_same_token
+   git status --short
+   ```
+
+   - `check_enc` のキー名が「キーの一覧」の6つで、`OK`
+   - `INTERNAL_TOKEN_SECRET OK`
+   - 変わったのは `apps/fishing-api/secrets/secret.enc.yaml` と `apps/fishing-api/app/deployment.yaml` の2ファイルだけ
+
+4. D を、ブランチ名とコミットの文面を替えて行う。
+5. キーを足した PR が main に入ってから、イメージを上げる PR をマージする。段1〜3を適用したあとなら、マージの前に
    `kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io` で、段1〜3がキーを足したコミットで Ready になったことも確かめる。
 
 ## 戻し方
 
 | 状態 | 戻し方 |
 |---|---|
-| コミットの前 | `git restore apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
+| コミットの前（暗号化ファイルが main にあるとき） | `git restore apps/fishing-api` だけ。`rm` はしない |
+| コミットの前（最初の追加のとき） | `git restore apps/fishing-api && rm -f apps/fishing-api/secrets/*.enc.yaml`。A のファイルは `rm -f apps/fishing-app/secrets/secret.enc.yaml` |
 | push したが未マージ | PR を閉じてブランチを消す。push した暗号文は public に残りうる |
 | マージしたが段1は未適用 | PR を revert する |
 | 適用したあと | #25 の手順で3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。最初の追加を取り下げて消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー） |
-| `GOOGLE_MAPS_API_KEY` を足した PR を revert する | Fishing-api#108 を含むイメージが動いていれば、先にイメージを #108 より前に戻し、その Pod が Ready になってから revert する。キーの PR だけを revert すると、新しい Pod が起動しない |
+| 適用したあとに、`GOOGLE_MAPS_API_KEY` を足した PR を戻す | Fishing-api#108 を含むイメージが動いていれば、suspend せずに、先にイメージを #108 より前に戻す。その Pod が Ready になってから、上の行の手順で revert する。キーの PR だけを revert すると、新しい Pod が起動しない |
 
 平文の値か age の秘密鍵が漏れた場合は、revert では戻らない。Neon のパスワード、OpenWeather と Google Maps のキー、
 乱数の鍵を作り直す。
