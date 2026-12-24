@@ -4,26 +4,26 @@ Grafana Cloud（スタック `orangesushi3092`）のアラート定義を書き�
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
 
 #14 で直した定義（cloudflared の namespace の移動、Flux の導入）は、`fishing-tunnel-down` を含めて Grafana に入っている。
-2026-12-24 に Grafana の `fishing` フォルダを読んだところ、規則は 12 本（下の表）で、グループ・`for`・severity・しきい値はこのディレクトリの YAML と一致した。全部 state=normal、health=ok。
+2026-12-24 に Grafana の `fishing` フォルダを読んだところ、規則は 12 本（下の表）で、グループ・`for`・severity はこのディレクトリの YAML と一致し、`fishing-pi-disk-full` のしきい値は 0.80 だった。全部 state=normal、health=ok。
 
 ## 規則の一覧
 
-| グループ（YAML） | 規則 | しきい値 | for |
-|---|---|---|---|
-| fishing-app | `fishing-app-5xx-rate` | 5xx の割合 > 5%（5分） | 1m |
-| fishing-app | `fishing-app-upstream-error-rate` | 上流 API のエラー率 > 20%（10分） | 1m |
-| fishing-infra | `fishing-pi-no-data` | メトリクスが3分届かない（critical） | なし |
-| fishing-infra | `fishing-cloud-usage-80` | 無料枠の使用量 > 80% | なし |
-| fishing-infra | `fishing-flux-warning` | Warning のイベント > 0（10分） | なし |
-| fishing-service | `fishing-app-down` | 利用可能な replica < 1（critical） | 2m |
-| fishing-service | `fishing-tunnel-down` | 利用可能な replica < 1（critical） | 2m |
-| fishing-service | `fishing-redis-down` | `redis_up` < 1 | 2m |
-| fishing-service | `fishing-pod-restarting` | 15分の再起動 > 2 回 | なし |
-| fishing-service | `fishing-memory-near-limit` | メモリ / 上限 > 90% | 10m |
-| fishing-service | `fishing-pi-disk-full` | ディスク使用率 > 80%（#5） | 15m |
-| fishing-service | `fishing-pi-memory-low` | メモリの空き < 10% | 10m |
+| グループ（YAML） | 規則 | しきい値 | for | severity |
+|---|---|---|---|---|
+| fishing-app | `fishing-app-5xx-rate` | 5xx の割合 > 5%（5分） | 1m | warning |
+| fishing-app | `fishing-app-upstream-error-rate` | 上流 API のエラー率 > 20%（10分） | 1m | warning |
+| fishing-infra | `fishing-pi-no-data` | メトリクスが3分届かない | なし | critical |
+| fishing-infra | `fishing-cloud-usage-80` | 無料枠の使用量 > 80% | なし | warning |
+| fishing-infra | `fishing-flux-warning` | Warning のイベント > 0（10分） | なし | warning |
+| fishing-service | `fishing-app-down` | 利用可能な replica < 1 | 2m | critical |
+| fishing-service | `fishing-tunnel-down` | 利用可能な replica < 1 | 2m | critical |
+| fishing-service | `fishing-redis-down` | `redis_up` < 1 | 2m | warning |
+| fishing-service | `fishing-pod-restarting` | 15分の再起動 > 2 回 | なし | warning |
+| fishing-service | `fishing-memory-near-limit` | メモリ / 上限 > 90% | 10m | warning |
+| fishing-service | `fishing-pi-disk-full` | ディスク使用率 > 80%（#5） | 15m | warning |
+| fishing-service | `fishing-pi-memory-low` | メモリの空き < 10% | 10m | warning |
 
-severity は上の表に書いたもの以外は warning。`fishing-app` の 2 本は付けていない。共通ラベルは `service=fishing`。
+`fishing-app` の 2 本は severity を付けていない。共通ラベルは `service=fishing`。
 
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
@@ -33,7 +33,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 - `fishing-redis-down` は、Redis の Pod が無くなってサイドカーの redis_exporter も止まった場合に鳴るよう、No data を `Alerting` にしている。
   そのため、Pi や Alloy の停止などで `redis_up` が届かないだけでも鳴る。
 - `fishing-tunnel-down` も、namespace の指定漏れや Deployment の削除に気づけるように No data を `Alerting` にしている。Pi や Alloy の停止でも鳴る。
-- `fishing-flux-warning` は Flux の導入前は鳴らない。Warning が出続けないと10分で解決になる。
+- `fishing-flux-warning` は、Warning が出続けないと10分で解決になる。
 - ADR-005 は「データが5分届かない」だが、今の設定は 3分。
 - 新しくできた系列の最初の値は `rate` / `increase` では 0 になるため、`fishing-app` の式は
   `(m unless m offset <窓>) or increase(m[<窓>])` の形で数える。窓を過ぎると 0 に戻るので、待ちは 1分にしている。
@@ -49,7 +49,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 作り直すときや、別のスタックに入れるときの手順。順番は テンプレート → Contact point → 通知ポリシー → ルール。
 
-**この節の手順で入れたかどうかの記録は、ここには無い。** 手順を確かめたのは、スクリプトを偽の `curl` で流すテストだけ。
+ルールは `scripts/import-grafana-alerts.sh` で入れる手順。**現在の 12 本をこのスクリプトで入れたという記録は、ここには無い。** 手順を確かめたのは、スクリプトを偽の `curl` で流すテストだけ。
 
 次の2つの方法は使えない。
 
