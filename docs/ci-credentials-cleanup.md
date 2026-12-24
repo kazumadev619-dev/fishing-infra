@@ -263,7 +263,7 @@ kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared -o jsonpath
 成功の見分け方:
 
 - `rollout status` が成功する。
-- トンネルが張れた: `kubectl -n cloudflared logs deploy/cloudflared --tail=50` に、接続の登録が出る（`Registered tunnel connection`）。エラーが繰り返し出ていないこと。
+- トンネルが張れた: `kubectl -n cloudflared logs deploy/cloudflared --tail=50` に、接続の登録が出る（`Registered tunnel connection`。文言は版で変わりうる）。エラーが繰り返し出ていないこと。
 - 公開サイトが届く: `curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz` が `200`。
 - 設定に経路が残っていない: 上の `grep -c` が `0`。**この時点では curl で経路の有無は確かめられない**（Access のアプリが残っているので、経路の有無にかかわらずログイン画面への転送になる）。curl は 5-2 のあとで確かめる。
 - 動いている版が固定した版と同じ: 1 つ目の出力が `deployment.yaml` の `image` と同じ（`:2026.12.0@sha256:…`）で、2 つ目の `imageID` の `sha256:` 以降が、その digest と同じ。`latest` が出たら適用が漏れている。
