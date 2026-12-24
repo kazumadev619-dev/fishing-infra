@@ -10,8 +10,8 @@ Grafana Cloud（スタック `orangesushi3092`）のアラート定義を書き�
 
 | グループ（YAML） | 規則 | しきい値 | for | severity |
 |---|---|---|---|---|
-| fishing-app | `fishing-app-5xx-rate` | 5xx の割合 > 5%（5分） | 1m | warning |
-| fishing-app | `fishing-app-upstream-error-rate` | 上流 API のエラー率 > 20%（10分） | 1m | warning |
+| fishing-app | `fishing-app-5xx-rate` | 5xx の割合 > 5%（5分） | 1m | なし |
+| fishing-app | `fishing-app-upstream-error-rate` | 上流 API のエラー率 > 20%（10分） | 1m | なし |
 | fishing-infra | `fishing-pi-no-data` | メトリクスが3分届かない | なし | critical |
 | fishing-infra | `fishing-cloud-usage-80` | 無料枠の使用量 > 80% | なし | warning |
 | fishing-infra | `fishing-flux-warning` | Warning のイベント > 0（10分） | なし | warning |
