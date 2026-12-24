@@ -1,9 +1,29 @@
 # Grafana アラート
 
-Grafana Cloud（スタック `orangesushi3092`）に 2026-12-05 時点で入っていたアラート定義を書き出したもの。
+Grafana Cloud（スタック `orangesushi3092`）のアラート定義を書き出したもの。最初の書き出しは 2026-12-05。
 方針は ADR-005（`FishingConditionsApp/docs/adr/005-monitoring-platform.md`）、経緯は #6。
 
-そのあと #14 で、cloudflared の namespace の移動と Flux の導入に合わせて定義を直した。**この変更は Grafana にまだ入れていない。** 入れたらこの段落を消す。
+#14 で直した定義（cloudflared の namespace の移動、Flux の導入）は、`fishing-tunnel-down` を含めて Grafana に入っている。
+2026-12-24 に Grafana の `fishing` フォルダを読んだところ、規則は 12 本（下の表）で、グループ・`for`・severity・しきい値はこのディレクトリの YAML と一致した。全部 state=normal、health=ok。
+
+## 規則の一覧
+
+| グループ（YAML） | 規則 | しきい値 | for |
+|---|---|---|---|
+| fishing-app | `fishing-app-5xx-rate` | 5xx の割合 > 5%（5分） | 1m |
+| fishing-app | `fishing-app-upstream-error-rate` | 上流 API のエラー率 > 20%（10分） | 1m |
+| fishing-infra | `fishing-pi-no-data` | メトリクスが3分届かない（critical） | なし |
+| fishing-infra | `fishing-cloud-usage-80` | 無料枠の使用量 > 80% | なし |
+| fishing-infra | `fishing-flux-warning` | Warning のイベント > 0（10分） | なし |
+| fishing-service | `fishing-app-down` | 利用可能な replica < 1（critical） | 2m |
+| fishing-service | `fishing-tunnel-down` | 利用可能な replica < 1（critical） | 2m |
+| fishing-service | `fishing-redis-down` | `redis_up` < 1 | 2m |
+| fishing-service | `fishing-pod-restarting` | 15分の再起動 > 2 回 | なし |
+| fishing-service | `fishing-memory-near-limit` | メモリ / 上限 > 90% | 10m |
+| fishing-service | `fishing-pi-disk-full` | ディスク使用率 > 80%（#5） | 15m |
+| fishing-service | `fishing-pi-memory-low` | メモリの空き < 10% | 10m |
+
+severity は上の表に書いたもの以外は warning。`fishing-app` の 2 本は付けていない。共通ラベルは `service=fishing`。
 
 Grafana の画面で変えた内容は自動では反映されないので、変えたらここも直す。
 
@@ -29,7 +49,7 @@ Grafana の画面で変えた内容は自動では反映されないので、変
 
 作り直すときや、別のスタックに入れるときの手順。順番は テンプレート → Contact point → 通知ポリシー → ルール。
 
-**この節の手順は実際の Grafana では試していない。** 確かめたのは、スクリプトを偽の `curl` で流すテストだけ。
+**この節の手順で入れたかどうかの記録は、ここには無い。** 手順を確かめたのは、スクリプトを偽の `curl` で流すテストだけ。
 
 次の2つの方法は使えない。
 
@@ -65,8 +85,8 @@ Alerting → Notification policies で、Default policy は変えずに子のポ
 
 ### 4. ルール
 
-`fishing-flux-warning` が使う Loki のラベル（`level`、`reason`、`name`）は、Grafana Cloud の上ではまだ確かめていない。
-No data が `OK` なので、ラベルが違うと一度も鳴らない。取り込みの前に Explore（Loki）で確かめる。
+`fishing-flux-warning` が使う Loki のラベル（`level`、`reason`、`name`）を Grafana Cloud の上で確かめた記録は、まだ無い。
+規則は入っていて normal だが、No data が `OK` なので、ラベルが違うと一度も鳴らない。作り直す前に Explore（Loki）で確かめる。
 ふだんは Warning のイベントが無いことがあるので、`level` で絞らずに見る。時間の範囲は、行が出るまで広げる。
 通常イベント（Normal）の `level` は Alloy が `Info` に書き換える。Warning はそのまま `Warning` で入る。
 
@@ -74,7 +94,7 @@ No data が `OK` なので、ラベルが違うと一度も鳴らない。取り
 - `sum by (reason, name) (count_over_time({cluster="fishing-pi",job="integrations/kubernetes/eventhandler"}[1h]))`
   の結果の系列に、`reason` と `name` が付く。
 
-違っていれば、式を直してから取り込む。
+違っていれば、式を直してから取り込む（入れ済みの規則なら、画面か `PUT` で直す）。
 
 1. 画面でフォルダ `fishing` を作る。
 2. データソース UID を確かめる（Connections → Data sources で開き、URL の末尾）。
