@@ -182,6 +182,14 @@ CI 鍵の秘密鍵が漏れた可能性が少しでもあるなら、CI 鍵で�
 3 つ目は fishing-infra の `.sops.yaml` ではなく FishingConditionsApp 側の `.sops.yaml` が受取人を決めている。受取人は 3 つ（開発者鍵・CI 鍵・recovery 鍵）で、CI 鍵が入っている。
 この文書の手順 4 の `updatekeys` では外れない。FishingConditionsApp の `k8s/` を消す前（#12 の 7 の「Next の段の進め方」の 7）は、このファイルも漏れの対象に入れる。
 消したあとも git の履歴に暗号文が残るので、**漏れた疑いがあるなら一覧のすべてを入れ替える**。
+
+**新しい値を入れる先**（入れ替えた値を、使われている側の暗号文にも反映しないとアプリが落ちる。暗号文の更新は復号を伴うので、オーナーが Mac で行う）:
+
+| 入れ替えた値 | 反映する暗号文（キー名まで） |
+|---|---|
+| fishing-app の値（上の表の 3 つ目。`EMAIL_FROM` は秘密ではなく、作り直す対象でもない） | `apps/fishing-app/secrets/secret.enc.yaml`（同じキー名と、`INTERNAL_TOKEN_SECRET`） |
+| DB の接続情報（`DATABASE_URL`、`DATABASE_URL_DIRECT`） | 上に加えて `apps/fishing-api/secrets/secret.enc.yaml` と `apps/fishing-api/secrets/migrate-secret.enc.yaml`。DB の資格情報は fishing-api と共有なので、fishing-api も影響を受ける |
+| cloudflared のトンネルの資格情報、監視のトークン | 上の表の 1 つ目と 2 つ目（それぞれの暗号文そのもの） |
 **過去の暗号文の扱いは、オーナーが別に決める**（#12 の 7 の表のとおり）。この文書では決めない。
 
 戻し方: PR の revert。ただし CI 鍵の秘密鍵が GitHub から消えている（1）ので、戻す理由は無い。
@@ -225,7 +233,13 @@ kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared \
 ```bash
 kubectl apply -f manifests/cloudflared/configmap.yaml
 kubectl apply -f manifests/cloudflared/deployment.yaml   # image が変わるので、新しい Pod が作られる
-kubectl -n cloudflared rollout restart deploy/cloudflared  # 設定の読み直しのため。上の apply で Pod が変わらなかった場合に必要
+```
+
+`rollout restart` は**打たない**（apply で Pod が変わるので、もう 1 回更新が走るだけになる）。
+`apply` の出力が `deployment.apps/cloudflared unchanged`（image がすでに固定版で、Pod が変わらなかった）のときだけ、設定の読み直しのために打つ:
+
+```bash
+kubectl -n cloudflared rollout restart deploy/cloudflared
 ```
 
 確認（Pi。変更とは別に貼る）:
@@ -244,13 +258,17 @@ kubectl -n cloudflared get pod -l app.kubernetes.io/name=cloudflared -o jsonpath
 - 公開サイトが届く: `curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz` が `200`。
 - 設定に経路が残っていない: 上の `grep -c` が `0`。**この時点では curl で経路の有無は確かめられない**（Access のアプリが残っているので、経路の有無にかかわらずログイン画面への転送になる）。curl は 5-2 のあとで確かめる。
 - 動いている版が固定した版と同じ: 1 つ目の出力が `deployment.yaml` の `image` と同じ（`:2026.12.0@sha256:…`）で、2 つ目の `imageID` の `sha256:` 以降が、その digest と同じ。`latest` が出たら適用が漏れている。
-- Grafana の `fishing-tunnel-down` が Normal のまま。版が変わる再起動なので、新しい Pod が立ち上がるまでの間は一時的に鳴りうる（数分。`rollout status` が成功したあとも鳴り続けるなら、戻す）。
-  今回は `latest` から固定版への初回の切り替えなので、設定を変えるだけの再起動より、起動に時間がかかる可能性がある（イメージの取得が入る）。
+  `rollout status` の直後は、終了処理中（Terminating）の古い Pod の `imageID`（`latest` のもの）も出うる。古い Pod が消えてから見る。
+- Grafana の `fishing-tunnel-down` が Normal のまま。`deployment.yaml` は `maxUnavailable` が 0 の RollingUpdate なので、古い Pod は新しい Pod が Ready になるまで残る（イメージの取得も古い Pod が動いている間に行う）。
+  通常の更新では鳴らない。**鳴ったら異常として扱う**（正常な揺れではない）。イメージの取得の時間は `rollout status` の待ちに効くだけ。
+  新しい Pod が起動に失敗して Ready にならないときは、古い Pod が残るのでサイトは落ちず、アラートも鳴らない。その代わり `rollout status` が終わらない（`--timeout=180s` で失敗する）ので、その時点で戻し方に進む。
 
-戻し方: PR の revert、`kubectl apply -f manifests/cloudflared/configmap.yaml`、`rollout restart`。ConfigMap を revert して適用し、`rollout restart` する（`rollout undo` は ConfigMap を戻さない）。LAN の SSH は開いたままにしておく。
+戻し方: `manifests/cloudflared/configmap.yaml` だけを、この変更の前の内容に戻して（`git checkout <変更前のコミット> -- manifests/cloudflared/configmap.yaml` など）適用し、`rollout restart` する（`rollout undo` は ConfigMap を戻さない）。LAN の SSH は開いたままにしておく。
+**PR 全体の revert はしない**: この PR は手順 7 の変更（`manifests/rbac/`、`scripts/make-kubeconfig.sh` の削除など）も含むので、全体を revert すると、2 で Pi から消した `ci-deployer` の定義まで戻ってしまう。
 **イメージは「元の版」には戻らない**: 元の `latest` は再起動のたびに最新版を取り直す形で、控えた digest を指していない。
-版が原因で起動しないときは、控えた digest で `image` を一時的に指定して適用する（`image: cloudflare/cloudflared@sha256:<控えた digest>`）。
-`deployment.yaml` を revert して `latest` に戻すと、また最新版を取りにいく。固定版のままで設定だけを戻したい場合は、`deployment.yaml` は revert しない。
+版が原因で起動しないときは、控えた digest で一時的に指定する（ファイルは書き換えない。作業ツリーを汚さない）:
+`kubectl -n cloudflared set image deploy/cloudflared cloudflared=cloudflare/cloudflared@sha256:<控えた digest>`
+`deployment.yaml` を `latest` に戻すと、また最新版を取りにいく。固定版のままで設定だけを戻したい場合は、`deployment.yaml` には触れない。
 
 ### 5-2. Access のアプリを消す
 
