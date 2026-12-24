@@ -392,6 +392,7 @@ exit
 | push したが未マージ | PR を閉じてブランチを消す。push した暗号文は public に残りうる |
 | マージしたが段1は未適用 | PR を revert する |
 | 適用したあと | #25 の手順で3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。最初の追加を取り下げて消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー） |
+| `GOOGLE_MAPS_API_KEY` を足した PR を revert する | Fishing-api#108 を含むイメージが動いていれば、先にイメージを #108 より前に戻し、その Pod が Ready になってから revert する。キーの PR だけを revert すると、新しい Pod が起動しない |
 
 平文の値か age の秘密鍵が漏れた場合は、revert では戻らない。Neon のパスワード、OpenWeather と Google Maps のキー、
 乱数の鍵を作り直す。
