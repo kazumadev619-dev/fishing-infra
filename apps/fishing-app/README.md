@@ -287,6 +287,7 @@ kubectl -n fishing rollout status deploy/fishing-app
 # 段3（スモークテスト）
 flux resume kustomization fishing-app-smoke --timeout=7m
 kubectl -n fishing logs job/fishing-app-smoke
+# 項目ごとに最大4回、3秒あけてやり直す。1回ごとに `NG: 項目名 (n/4) HTTP 503` のように理由を出す（本文は出さない）
 kubectl -n flux-system get events --field-selector type=Warning
 flux get kustomizations   # 4件とも READY True、SUSPENDED False
 ```
