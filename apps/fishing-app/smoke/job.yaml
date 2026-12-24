@@ -12,7 +12,7 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
-  # 一時的なネットワークの揺れや rollout の直後のずれで落ちうるので、再試行を許す
+  # Pod の中のやり直し（command を参照）で救えなかった分だけ、Pod ごと再試行する
   backoffLimit: 2
   # Flux の段の timeout（6 分）より短くする
   activeDeadlineSeconds: 300
@@ -39,37 +39,51 @@ spec:
           image: ghcr.io/kazumadev619-dev/fishing-app
           # イメージに curl は無いので Node の fetch で確かめる。項目は、移行の前の deploy.yml の
           # ブロッキングなスモークと同じ（/healthz、/login、/readyz の DB、未認証の保護 API、Google のコールバック URL）。
-          # 値は出さず、項目名と結果だけを出す
+          # Pod 起動直後は最初の接続や名前解決が一度こけることがあるので、項目ごとに ATTEMPTS 回まで、
+          # GAP 秒あけてやり直す（1 回でも成功したら OK）。Pod の作り直しでは救えない（backoffLimit）ため、Pod の中でやり直す。
+          # 1 回ごとに「項目名・何回目・理由（HTTP の番号かエラーのコード）」を 1 行出す。値や応答の本文は出さない。
+          # 本当に落ちているときの最長は、5 項目 × (ATTEMPTS × TIMEOUT + (ATTEMPTS-1) × GAP) = 145 秒で、
+          # activeDeadlineSeconds（300 秒）に収まる
           command:
             - node
             - -e
             - |
               const base = 'https://fishing.kazuma-lab.com';
-              const get = (p) => fetch(base + p, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+              const ATTEMPTS = 4, GAP = 3000, TIMEOUT = 5000;
+              const get = (p) => fetch(base + p, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT) });
+              // 成功なら ''、失敗なら理由（応答の本文は含めない）を返す
+              const status = (r, ok) => (ok ? '' : `HTTP ${r.status}`);
               const checks = {
                 healthz: async () => {
                   const r = await get('/healthz');
-                  return r.ok && (await r.json()).status === 'ok';
+                  return r.ok ? ((await r.json()).status === 'ok' ? '' : 'unexpected body') : status(r);
                 },
-                login: async () => (await get('/login')).status < 400,
+                login: async () => { const r = await get('/login'); return status(r, r.status < 400); },
                 readyz: async () => {
                   const r = await get('/readyz');
-                  return r.ok && (await r.json()).checks?.database === 'ok';
+                  return r.ok ? ((await r.json()).checks?.database === 'ok' ? '' : 'database not ok') : status(r);
                 },
-                'unauthenticated /api/ports is 401': async () => (await get('/api/ports')).status === 401,
+                'unauthenticated /api/ports is 401': async () => {
+                  const r = await get('/api/ports');
+                  return status(r, r.status === 401);
+                },
                 'google callbackUrl': async () => {
                   const r = await get('/api/auth/providers');
-                  return r.ok && (await r.json()).google?.callbackUrl === base + '/api/auth/callback/google';
+                  return r.ok
+                    ? ((await r.json()).google?.callbackUrl === base + '/api/auth/callback/google' ? '' : 'unexpected callbackUrl')
+                    : status(r);
                 },
               };
               (async () => {
                 let failed = 0;
                 for (const [name, check] of Object.entries(checks)) {
-                  let ok = false;
-                  let why = '';
-                  try { ok = await check(); } catch (e) { why = ` (${e.cause?.code ?? e.code ?? e.name})`; }
-                  console.log(`${ok ? 'OK' : 'NG'}: ${name}${why}`);
-                  if (!ok) failed++;
+                  let why = 'not run';
+                  for (let n = 1; n <= ATTEMPTS && why; n++) {
+                    try { why = await check(); } catch (e) { why = String(e.cause?.code ?? e.name); }
+                    console.log(`${why ? 'NG' : 'OK'}: ${name} (${n}/${ATTEMPTS})${why ? ' ' + why : ''}`);
+                    if (why && n < ATTEMPTS) await new Promise((r) => setTimeout(r, GAP));
+                  }
+                  if (why) failed++;
                 }
                 process.exit(failed ? 1 : 0);
               })();
