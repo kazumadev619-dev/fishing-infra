@@ -175,7 +175,7 @@ CI 鍵の秘密鍵が漏れた可能性が少しでもあるなら、CI 鍵で�
 
 | 暗号文 | 入っているもの（キーの名前まで。値は書かない） | 入れ替え |
 |---|---|---|
-| `manifests/cloudflared/secret.enc.yaml` | cloudflared のトンネルの資格情報 | Cloudflare でトンネルの資格情報を作り直し、暗号文を更新する |
+| `manifests/cloudflared/secret.enc.yaml` | cloudflared のトンネルの資格情報（キーは `credentials.json`） | Cloudflare の API `PATCH /accounts/{account_id}/cfd_tunnel/{tunnel_id}` の `tunnel_secret`（locally-managed tunnel を動かすためのパスワード。32 バイト以上を base64 で）を新しい値にし、`credentials.json` の `TunnelSecret` を同じ値にして暗号文を更新し、Pi に適用して cloudflared を再起動する。漏れたときは、つながっている接続も `cloudflared tunnel cleanup <トンネル名>` で切る。出典: [Cloudflare API: Edit a Cloudflare Tunnel](https://developers.cloudflare.com/api/resources/zero_trust/subresources/tunnels/subresources/cloudflared/methods/edit/)。アカウント ID とトンネル ID は、この文書には書かない |
 | `manifests/monitoring/secret.enc.yaml` | 監視のトークン | 発行元でトークンを作り直し、暗号文を更新する |
 | FishingConditionsApp の `k8s/secret.enc.yaml` | アプリの値（`DATABASE_URL`、`DATABASE_URL_RW_DIRECT`、`DATABASE_URL_DIRECT`、`AUTH_SECRET`、`AUTH_GOOGLE_ID`、`AUTH_GOOGLE_SECRET`、`OPENWEATHERMAP_API_KEY`、`GOOGLE_MAPS_API_KEY`、`RESEND_API_KEY`、`EMAIL_FROM`） | DB の接続情報、認証の秘密、各 API のキーを、発行元でそれぞれ作り直す |
 
