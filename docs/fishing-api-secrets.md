@@ -373,7 +373,7 @@ exit
 
 ## 値を直すとき
 
-`sops set` と `sops edit` は使わない（値が引数か一時ファイルに出る）。手順 0 のあと、新しいブランチで
+`sops set` と `sops edit` は使わない（値が引数か一時ファイルに出る）。`bash --norc` を起動して手順 0 を行い、新しいブランチで
 `make_api_secrets` → `wire_api_secrets` を流し直し、C と D を行う。JWT の2つは新しい値になる
 （段9 までは使っていない）。`INTERNAL_TOKEN_SECRET`、`OPENWEATHER_API_KEY`、`GOOGLE_MAPS_API_KEY` は `$APP` から写るので、
 手元に `$APP` が無ければ、先に A を流す（#16 のマージのあとは main にある。A は流さない）。
@@ -400,10 +400,10 @@ exit
    ```
 
    起動した bash で手順 0 を行い、関数を読み込む。4 の最後の `exit` まで、同じ bash で行う。
-   続けて、新しいブランチを作ってキーを足す。
+   続けて、新しいブランチを作ってキーを足す。途中でやめて同じ名前のブランチが残っていても、`-C` が main から作り直す。
 
    ```bash
-   git switch -c feat/fishing-api-google-maps-key
+   git switch -C feat/fishing-api-google-maps-key
    add_maps_key
    ```
 
@@ -435,7 +435,7 @@ exit
 
    最後の `exit` で bash を終える。PR で `verify` の CI が成功することを確かめる。
 
-5. キーを足した PR が main に入ってから、イメージを上げる PR をマージする。段1〜3を適用したあとなら、マージの前に
+5. キーを足した PR が main に入ってから、イメージを上げる PR をマージする。段1〜3を適用したあとなら、マージの前に Pi で
    `kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io` で、段1〜3がキーを足したコミットで Ready になったことも確かめる。
 
 ## 戻し方
