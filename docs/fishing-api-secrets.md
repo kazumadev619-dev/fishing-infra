@@ -42,6 +42,7 @@
 | `JWT_REFRESH_SECRET` | リフレッシュトークンの署名鍵（上とは別の値） | 同上 |
 | `INTERNAL_TOKEN_SECRET` | Next が Go を呼ぶ内部トークンの鍵。32 バイト以上。**Next の Secret と同じ値** | 手順 A のファイルから写す |
 | `OPENWEATHER_API_KEY` | OpenWeather の API キー | Next の Secret の `OPENWEATHERMAP_API_KEY`（名前が違う）から写す |
+| `GOOGLE_MAPS_API_KEY` | Google Maps の API キー。場所の検索に使う | Next の Secret の `GOOGLE_MAPS_API_KEY`（同じ名前）から写す |
 
 `fishing-api-migrate-secret`（`secrets/migrate-secret.enc.yaml`）
 
@@ -52,7 +53,9 @@
 - 接続文字列は、Neon が出すものをそのまま貼る。手順 B がメモリ上で `sslmode=require` を `sslmode=verify-full` に直し、
   `channel_binding=require` を外す（Go の pgx がこの指定を受け付けるかは確かめていない）。手では直さない。
 - `sslaccept`（Prisma 用）が付いた文字列は使わない。手順 B が `NG` にする。
-- `GOOGLE_MAPS_API_KEY` と `RESEND_API_KEY` は無くても起動するので、今は入れない。
+- `fishing-api-secret` の6つはどれも必須。無いとき、空文字や空白だけのときは、fishing-api が起動しない
+  （`GOOGLE_MAPS_API_KEY` は [Fishing-api#108](https://github.com/kazumadev619-dev/Fishing-api/pull/108) を含むイメージから）。
+- `RESEND_API_KEY` は必須ではないので、今は入れない。
 
 `fishing-app-secret`（#16。Next）は、FishingConditionsApp の `k8s/secret.enc.yaml` を丸ごと受取人を替えて移す。
 キーは手で入れ直さない。足すのは `INTERNAL_TOKEN_SECRET` だけ（元のファイルに無い場合）。
@@ -97,7 +100,7 @@ else
   set +o history
   unset HISTFILE
   _bad=
-  for n in DATABASE_URL DATABASE_URL_DIRECT JA JR INTERNAL OW T json src has v a b ts K; do
+  for n in DATABASE_URL DATABASE_URL_DIRECT JA JR INTERNAL OW GM T json src has v a b ts K; do
     if eval "[ -n \"\${$n+x}\" ]"; then
       if unset "$n" 2>/dev/null; then echo "解除: ${n}（親シェルで定義済み）" >&2
       else echo "NG: ${n} を解除できない（readonly）" >&2; _bad=1; fi
@@ -183,8 +186,10 @@ else
       [ -f "$APP" ] || { echo "NG: $APP が無い（手順 A）" >&2; exit 1; }
       INTERNAL=$(get "$APP" INTERNAL_TOKEN_SECRET)
       OW=$(get "$APP" OPENWEATHERMAP_API_KEY)
+      GM=$(get "$APP" GOOGLE_MAPS_API_KEY)
       [ "$(printf '%s' "$INTERNAL" | wc -c)" -ge 32 ] || { echo 'NG: INTERNAL_TOKEN_SECRET が 32 バイト未満か無い' >&2; exit 1; }
-      [ -n "$OW" ] || { echo 'NG: OPENWEATHERMAP_API_KEY が無い' >&2; exit 1; }
+      [[ $OW == *[![:space:]]* ]] || { echo 'NG: OPENWEATHERMAP_API_KEY が無いか空白だけ' >&2; exit 1; }
+      [[ $GM == *[![:space:]]* ]] || { echo 'NG: GOOGLE_MAPS_API_KEY が無いか空白だけ' >&2; exit 1; }
       ask DATABASE_URL; check_url DATABASE_URL pooled
       ask DATABASE_URL_DIRECT; check_url DATABASE_URL_DIRECT direct
       JA=$(openssl rand -base64 48 | tr -d '\n')
@@ -193,12 +198,13 @@ else
 
       jq -n --rawfile db <(printf '%s' "$DATABASE_URL") --rawfile ja <(printf '%s' "$JA") \
         --rawfile jr <(printf '%s' "$JR") --rawfile it <(printf '%s' "$INTERNAL") \
-        --rawfile ow <(printf '%s' "$OW") '{
+        --rawfile ow <(printf '%s' "$OW") --rawfile gm <(printf '%s' "$GM") '{
         apiVersion: "v1", kind: "Secret", type: "Opaque",
         metadata: {name: "fishing-api-secret", namespace: "fishing"},
         stringData: {
           DATABASE_URL: $db, JWT_ACCESS_SECRET: $ja, JWT_REFRESH_SECRET: $jr,
-          INTERNAL_TOKEN_SECRET: $it, OPENWEATHER_API_KEY: $ow}}' | seal "$API"
+          INTERNAL_TOKEN_SECRET: $it, OPENWEATHER_API_KEY: $ow,
+          GOOGLE_MAPS_API_KEY: $gm}}' | seal "$API"
 
       jq -n --rawfile db <(printf '%s' "$DATABASE_URL_DIRECT") '{
         apiVersion: "v1", kind: "Secret", type: "Opaque",
@@ -267,8 +273,8 @@ check_enc "$APP"
 ```
 
 `../FishingConditionsApp` は clone の場所に合わせる。`check_enc` の出力の1行目が
-`apps/fishing-app/secrets/secret.enc.yaml: fishing-app-secret (fishing)`（Secret の名前と namespace）で、キー名に `INTERNAL_TOKEN_SECRET` と
-`OPENWEATHERMAP_API_KEY` があり、`OK` であること。
+`apps/fishing-app/secrets/secret.enc.yaml: fishing-app-secret (fishing)`（Secret の名前と namespace）で、キー名に `INTERNAL_TOKEN_SECRET`、
+`OPENWEATHERMAP_API_KEY`、`GOOGLE_MAPS_API_KEY` があり、`OK` であること。
 
 `apps/fishing-app/` のファイルは **#17 の PR に入れない**。#16 の PR を作るまで、この clone に未追跡のまま残す
 （`git add -A` を使わない）。#16 の PR を作るときに A をもう一度流すと、その時点の Next の値になる。
@@ -348,8 +354,35 @@ exit
 
 `sops set` と `sops edit` は使わない（値が引数か一時ファイルに出る）。手順 0 のあと、新しいブランチで
 `make_api_secrets` → `wire_api_secrets` を流し直し、C と D を行う。JWT の2つは新しい値になる
-（段9 までは使っていない）。`INTERNAL_TOKEN_SECRET` と `OPENWEATHER_API_KEY` は `$APP` から写るので、
+（段9 までは使っていない）。`INTERNAL_TOKEN_SECRET`、`OPENWEATHER_API_KEY`、`GOOGLE_MAPS_API_KEY` は `$APP` から写るので、
 手元に `$APP` が無ければ、先に A を流す（#16 のマージのあとは main にある。A は流さない）。
+
+## `GOOGLE_MAPS_API_KEY` を足すとき
+
+`secrets/secret.enc.yaml` を `GOOGLE_MAPS_API_KEY` なしで作ってある場合に行う。値は `OPENWEATHER_API_KEY` と同じく、
+`make_api_secrets` が `$APP` から写す。手では入力しない。
+
+**このキーが main に入るまで、Fishing-api#108 を含むイメージに上げる PR をマージしない。**
+
+1. main を最新にして、キーが入っているかを名前だけで確かめる（復号しない）。`1` なら入っているので、2 と 3 は要らない。
+
+   ```bash
+   git switch main && git pull
+   grep -cE '^ +GOOGLE_MAPS_API_KEY:' apps/fishing-api/secrets/secret.enc.yaml
+   ```
+
+2. 手順 0 で関数を読み込み、同じ bash で、新しいブランチに Secret を作り直す。接続文字列は B と同じく2回聞かれる。JWT の2つは新しい値になる。
+
+   ```bash
+   git switch -c feat/fishing-api-google-maps-key
+   make_api_secrets
+   wire_api_secrets
+   ```
+
+3. C の確認をする。`check_enc "$API"` のキー名に `GOOGLE_MAPS_API_KEY` があること。`secrets/kustomization.yaml` は
+   変わらないので、変わるのは残りの4ファイルになる。D は、ブランチ名とコミットの文面を替えて行う。
+4. キーを足した PR が main に入ってから、イメージを上げる PR をマージする。段1〜3を適用したあとなら、マージの前に
+   `kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io` で、段1〜3がキーを足したコミットで Ready になったことも確かめる。
 
 ## 戻し方
 
@@ -360,5 +393,5 @@ exit
 | マージしたが段1は未適用 | PR を revert する |
 | 適用したあと | #25 の手順で3件を suspend してから、PR を revert する。段1は `prune: false` なので、クラスタの Secret は残る。最初の追加を取り下げて消す場合は `kubectl -n fishing delete secret fishing-api-secret fishing-api-migrate-secret`（オーナー） |
 
-平文の値か age の秘密鍵が漏れた場合は、revert では戻らない。Neon のパスワード、OpenWeather のキー、
+平文の値か age の秘密鍵が漏れた場合は、revert では戻らない。Neon のパスワード、OpenWeather と Google Maps のキー、
 乱数の鍵を作り直す。

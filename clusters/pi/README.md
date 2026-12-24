@@ -469,6 +469,8 @@ kubectl -n flux-system get events --field-selector type=Warning
 - Fishing-api の
   [`docs/goose-adopt-production.md`](https://github.com/kazumadev619-dev/Fishing-api/blob/main/docs/goose-adopt-production.md)
   の手順 (a)(b) が済んでいる。途中でやめるときや失敗したときは、同じ手順書の「後片付け」に従う。
+- `fishing-api-secret` の暗号化ファイルに `GOOGLE_MAPS_API_KEY` がある。無ければ、`docs/fishing-api-secrets.md` の
+  「`GOOGLE_MAPS_API_KEY` を足すとき」で足す。足した PR が main に入るまで、Fishing-api#108 を含むイメージに上げる PR をマージしない。
 - `db-migrate/` と `app/` の `images` が、使うタグと digest になっている。
 
 ### 手順

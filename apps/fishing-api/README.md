@@ -50,12 +50,15 @@ Fishing-api の Dockerfile と、次の点で合わせる。
 | 同上 | `JWT_REFRESH_SECRET` | 同上（別の値） |
 | 同上 | `INTERNAL_TOKEN_SECRET` | 32 バイト以上の乱数。FishingConditionsApp の Secret と**同じ値** |
 | 同上 | `OPENWEATHER_API_KEY` | OpenWeather の API キー。Next のキー名 `OPENWEATHERMAP_API_KEY` とは違う |
+| 同上 | `GOOGLE_MAPS_API_KEY` | Google Maps の API キー。Next のキー名と同じ |
 | `secrets/migrate-secret.enc.yaml`（`fishing-api-migrate-secret`） | `DATABASE_URL_DIRECT` | Neon のオーナーの direct 接続（pooler を通さない）。`sslmode=verify-full` |
 
 - 接続文字列は、Neon が出すものをそのまま貼る。`sslmode=require` は手順の関数が `verify-full` に直し、
   `channel_binding=require` を外す。手では直さない。
 - `sslaccept`（Prisma 用）が付いた文字列は、関数が `NG` にする。
-- `GOOGLE_MAPS_API_KEY` と `RESEND_API_KEY` は、無くても起動する。使う段で足す。
+- `fishing-api-secret` の6つはどれも必須。無いとき、空文字や空白だけのときは起動しない（`GOOGLE_MAPS_API_KEY` は
+  [Fishing-api#108](https://github.com/kazumadev619-dev/Fishing-api/pull/108) を含むイメージから）。
+- `RESEND_API_KEY` は必須ではない。使う段で足す。
 - `secrets/kustomization.yaml` の `resources` と、下の注釈は、手順の `wire_api_secrets` が直す。
 
 ### Secret を変えるとき
@@ -121,6 +124,9 @@ done
    Next を Flux でデプロイしている場合も、Prisma の Job が流れないようにする。
 3. 同じ節の「適用の前にそろえるもの」をそろえる（deploy を止めていることを含む）。上の「Secret」の暗号化ファイルを足した PR が main に
    入っていて、`db-migrate/` と `app/` の `images` が使うタグと digest になっていること。
+   `fishing-api-secret` に `GOOGLE_MAPS_API_KEY` が無ければ、先に
+   [手順書の「`GOOGLE_MAPS_API_KEY` を足すとき」](../../docs/fishing-api-secrets.md#google_maps_api_key-を足すとき)で足す。
+   足した PR が main に入るまで、Fishing-api#108 を含むイメージに上げる PR をマージしない。
 4. 同じ節の「手順」のとおり、空の Secret `fishing-api-secret` と `fishing-api-migrate-secret` を作り、
    Flux の Kustomization `fishing-api-secrets`、`fishing-api-db-migrate`、`fishing-api` を適用して、
    段1から順に suspend を外す。値は段1の Flux が復号して入れる。
