@@ -50,12 +50,16 @@ Fishing-api の Dockerfile と、次の点で合わせる。
 | 同上 | `JWT_REFRESH_SECRET` | 同上（別の値） |
 | 同上 | `INTERNAL_TOKEN_SECRET` | 32 バイト以上の乱数。FishingConditionsApp の Secret と**同じ値** |
 | 同上 | `OPENWEATHER_API_KEY` | OpenWeather の API キー。Next のキー名 `OPENWEATHERMAP_API_KEY` とは違う |
+| 同上 | `GOOGLE_MAPS_API_KEY` | Google Maps の API キー。Next のキー名と同じ |
 | `secrets/migrate-secret.enc.yaml`（`fishing-api-migrate-secret`） | `DATABASE_URL_DIRECT` | Neon のオーナーの direct 接続（pooler を通さない）。`sslmode=verify-full` |
 
 - 接続文字列は、Neon が出すものをそのまま貼る。`sslmode=require` は手順の関数が `verify-full` に直し、
   `channel_binding=require` を外す。手では直さない。
 - `sslaccept`（Prisma 用）が付いた文字列は、関数が `NG` にする。
-- `GOOGLE_MAPS_API_KEY` と `RESEND_API_KEY` は、無くても起動する。使う段で足す。
+- `fishing-api-secret` の6つはどれも必須。無いとき、空文字や空白だけのときは起動しない。
+  `OPENWEATHER_API_KEY` と `GOOGLE_MAPS_API_KEY` が必須になるのと、空白だけの値を未設定として扱うのは、
+  [Fishing-api#108](https://github.com/kazumadev619-dev/Fishing-api/pull/108) を含むイメージから。
+- `RESEND_API_KEY` は必須ではない。使う段で足す。
 - `secrets/kustomization.yaml` の `resources` と、下の注釈は、手順の `wire_api_secrets` が直す。
 
 ### Secret を変えるとき
