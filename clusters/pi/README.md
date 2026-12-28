@@ -200,13 +200,13 @@ kubectl -n fishing get pods | grep -c cloudflared     # 0 になるまで待つ
 curl -fsS -o /dev/null -w '%{http_code}\n' https://fishing.kazuma-lab.com/healthz   # 200
 ```
 
-トンネル経由の k8s API も確かめる（CI の deploy は #18 まではこの経路を使う）。Pi への LAN の SSH を
+トンネル経由の k8s API も確かめる（#14 のときの確認。#18 で経路を消したので、以後は使わない）。Pi への LAN の SSH を
 開いたまま、**Mac** で実行する。Access の service token は、環境変数 `TUNNEL_SERVICE_TOKEN_ID` と
 `TUNNEL_SERVICE_TOKEN_SECRET` で渡す（`CF_ACCESS_*` は読まれない）。値は `read -rs` などで入れ、
 コマンドの履歴に残さない。
 
 ```bash
-cloudflared access tcp --hostname k8s.kazuma-lab.com --url 127.0.0.1:16443   # 端末1
+cloudflared access tcp --hostname <k8s-api のホスト名> --url 127.0.0.1:16443   # 端末1
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:16443/readyz     # 端末2。401 か 200 なら届いている
 ```
 
